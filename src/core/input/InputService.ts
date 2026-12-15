@@ -59,6 +59,8 @@ export class InputService {
   private current: ActionState = createEmptyState();
   private readonly pressed = new Set<Action>();
   private readonly released = new Set<Action>();
+  /** Gamepad snapshot sampled in the most recent beginFrame(). */
+  private pad: GamepadLike | null = null;
 
   constructor(
     private readonly target: EventTarget = window,
@@ -99,6 +101,7 @@ export class InputService {
   /** Sample all devices and compute press/release edges for this frame. */
   beginFrame(): void {
     const pad = this.readPrimaryGamepad();
+    this.pad = pad;
     const previous = this.current;
     const next = createEmptyState();
     for (const action of ACTIONS) {
@@ -131,6 +134,24 @@ export class InputService {
 
   wasReleased(action: Action): boolean {
     return this.released.has(action);
+  }
+
+  /**
+   * Analog stick vector with radial deadzone and rescaling, sampled on the
+   * last beginFrame(). Returns zero when no gamepad is connected.
+   * Left stick: axes 0/1. Right stick: axes 2/3 (standard mapping).
+   */
+  getStick(which: 'left' | 'right'): { x: number; y: number } {
+    const pad = this.pad;
+    if (!pad) return { x: 0, y: 0 };
+    const offset = which === 'left' ? 0 : 2;
+    const x = pad.axes[offset] ?? 0;
+    const y = pad.axes[offset + 1] ?? 0;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return { x: 0, y: 0 };
+    const magnitude = Math.hypot(x, y);
+    if (magnitude < this.deadzone) return { x: 0, y: 0 };
+    const scaled = Math.min(1, (magnitude - this.deadzone) / (1 - this.deadzone));
+    return { x: (x / magnitude) * scaled, y: (y / magnitude) * scaled };
   }
 
   /** Swallow a press edge so later handlers in the same frame ignore it. */

@@ -18,11 +18,12 @@ export interface ActionBinding {
 
 /**
  * Default bindings: keyboard + mouse (primary) and standard gamepad.
- * - Move A/D or arrows, jump Space/W/Up, dash Shift/L, attack J/left click,
- *   grapple K/right click, pause & menus use Enter/Space, Escape.
- * - Gamepad: left stick / D-pad, A jump/confirm, B back/dash, X attack,
- *   RB dash, RT/LB grapple.
- * Rebinding UI comes in a later milestone; InputService already reads this map.
+ * - Move A/D or arrows, jump Space only (W/S are reserved for rope reel while
+ *   hooked), dash Shift/L or B/RB, attack J/left click, grapple K/right click
+ *   or RT/LB (hold to stay attached), respawn R, debug F1/backquote, pause Esc
+ *   or Start.
+ * - Menus: Up/Down/Left/Right, confirm Enter/Space/A, back Escape/B.
+ * Rebinding UI comes in a later milestone; InputService reads this map.
  */
 export const DEFAULT_BINDINGS: Record<Action, ActionBinding> = {
   moveLeft: {
@@ -61,8 +62,14 @@ export const DEFAULT_BINDINGS: Record<Action, ActionBinding> = {
     padButtons: [1],
     padAxes: [],
   },
+  pause: {
+    keys: ['Escape'],
+    mouse: [],
+    padButtons: [9],
+    padAxes: [],
+  },
   jump: {
-    keys: ['Space', 'KeyW', 'ArrowUp'],
+    keys: ['Space'],
     mouse: [],
     padButtons: [0],
     padAxes: [],
@@ -83,6 +90,18 @@ export const DEFAULT_BINDINGS: Record<Action, ActionBinding> = {
     keys: ['KeyK'],
     mouse: [2],
     padButtons: [7, 4],
+    padAxes: [],
+  },
+  respawn: {
+    keys: ['KeyR'],
+    mouse: [],
+    padButtons: [],
+    padAxes: [],
+  },
+  debugToggle: {
+    keys: ['F1', 'Backquote'],
+    mouse: [],
+    padButtons: [],
     padAxes: [],
   },
 };

@@ -51,7 +51,7 @@ export class TitleScene extends Phaser.Scene {
     if (this.canContinue) this.menu.focus('continue');
     this.add.text(35, 200, '↑↓ 선택 · Enter/A 확인 · Esc/B 뒤로', pixelTextStyle(11, palette.paperMuted));
 
-    this.add.text(14, 250, 'M0 PREVIEW · 스윙 프로토타입은 M1에서', pixelTextStyle(11, palette.paperMuted));
+    this.add.text(14, 250, 'M1 PROTOTYPE · 스윙 손맛 테스트 무대', pixelTextStyle(11, palette.paperMuted));
     this.add
       .text(GAME_WIDTH - 12, 250, `v${GAME_VERSION}`, pixelTextStyle(11, palette.paperMuted))
       .setOrigin(1, 0);

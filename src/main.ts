@@ -93,6 +93,11 @@ async function boot(): Promise<void> {
   game.events.on(Phaser.Core.Events.PRE_STEP, () => input.beginFrame());
   game.events.on(Phaser.Core.Events.POST_STEP, () => input.endFrame());
 
+  // Dev-only hook for browser automation and manual debugging (stripped from production builds).
+  if (import.meta.env.DEV) {
+    (window as typeof window & { __webgame?: { game: Phaser.Game } }).__webgame = { game };
+  }
+
   fitCanvasToViewport(game);
   document.getElementById('boot-note')?.remove();
   document.title = `${GAME_TITLE} — ${GAME_SUBTITLE}`;

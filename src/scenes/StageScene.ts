@@ -1,31 +1,45 @@
 import Phaser from 'phaser';
-import { GAME_WIDTH } from '../config';
+import { GAME_HEIGHT, GAME_WIDTH } from '../config';
 import type { InputService } from '../core/input/InputService';
-import { formatLocation, formatPlayTime } from '../core/save/format';
 import type { SaveService } from '../core/save/SaveService';
-import type { SaveSlotData } from '../core/save/types';
+import type { SaveSlotData, SettingsData } from '../core/save/types';
 import { getServices } from '../core/services';
-import { createRuinsBackdrop } from '../ui/backdrop';
-import { palette } from '../ui/palette';
-import { addDimOverlay, addStorageNotice, drawPanel } from '../ui/panel';
-import { pixelTextStyle } from '../ui/text';
+import { createTestLevel, type LevelData } from '../gameplay/level/testLevel';
+import { clamp, normalize } from '../gameplay/math';
+import { makeFrameInput, Simulation, type SimEvent } from '../gameplay/Simulation';
+import { StageRenderer } from '../render/StageRenderer';
 
 const PRIMARY_SLOT = 1;
 const AUTOSAVE_INTERVAL_MS = 3000;
 
 /**
- * M0 placeholder for the playable stage. It exists to verify scene flow,
- * autosave and persistence end-to-end on GitHub Pages; M1 replaces it with
- * the swing physics prototype.
+ * M1 playable stage: grey-box swing course. Owns the Phaser side of the stage:
+ * input sampling, fixed-step simulation, camera, events/HUD feedback, debug
+ * toggle and play-time autosave. Simulation itself is pure (see Simulation.ts).
  */
 export class StageScene extends Phaser.Scene {
   private controls!: InputService;
   private save!: SaveService;
+  private settings!: SettingsData;
+  private level!: LevelData;
+  private sim!: Simulation;
+  private view!: StageRenderer;
   private saveData!: SaveSlotData;
-  private pendingMs = 0;
+
+  private pendingPlayMs = 0;
   private saveTimer = 0;
-  private timeText!: Phaser.GameObjects.Text;
-  private saveStatusText!: Phaser.GameObjects.Text;
+  private saveFailed = false;
+  private exiting = false;
+  private debugVisible = false;
+
+  private usingGamepadAim = false;
+  private hasPointerAim = false;
+  private stickAim = { x: 1, y: 0 };
+
+  private cameraX = 0;
+  private cameraY = 0;
+  private snapCameraNextFrame = false;
+  private fps = 60;
 
   constructor() {
     super('Stage');
@@ -35,78 +49,206 @@ export class StageScene extends Phaser.Scene {
     const services = getServices(this);
     this.controls = services.input;
     this.save = services.save;
+    this.settings = this.save.loadSettings();
     this.saveData = this.save.loadSlot(PRIMARY_SLOT) ?? this.save.createNewGame(PRIMARY_SLOT);
-    this.pendingMs = 0;
+
+    this.pendingPlayMs = 0;
     this.saveTimer = 0;
+    this.saveFailed = false;
+    this.exiting = false;
+    this.debugVisible = false;
+    this.usingGamepadAim = false;
+    this.hasPointerAim = false;
+    this.stickAim = { x: 1, y: 0 };
+    this.snapCameraNextFrame = false;
+    this.fps = 60;
 
-    createRuinsBackdrop(this);
-    addDimOverlay(this, 0.56);
-    drawPanel(this, 56, 34, 368, 194);
+    this.level = createTestLevel();
+    this.sim = new Simulation(this.level);
+    this.view = new StageRenderer(this, this.level);
 
-    this.add
-      .text(240, 46, '무대 준비 중', pixelTextStyle(22, palette.paper, { fontStyle: 'bold' }))
-      .setOrigin(0.5, 0);
-    this.add.rectangle(76, 80, 328, 1, palette.mossDark).setOrigin(0, 0);
+    const cam = this.cameras.main;
+    cam.setBounds(0, 0, this.level.widthPx, this.level.heightPx);
+    cam.setBackgroundColor('#0b1418');
+    const spawn = this.level.spawn;
+    this.cameraX = clamp(spawn.x - GAME_WIDTH / 2, 0, Math.max(0, this.level.widthPx - GAME_WIDTH));
+    this.cameraY = clamp(
+      spawn.y - 12 - GAME_HEIGHT / 2,
+      0,
+      Math.max(0, this.level.heightPx - GAME_HEIGHT),
+    );
+    cam.setScroll(Math.round(this.cameraX), Math.round(this.cameraY));
 
-    const lines = [
-      'M0 프리뷰: 배포·입력·저장을 확인하는 임시 화면입니다.',
-      'M1에서 이곳에 후크 스윙 프로토타입이 들어갑니다.',
-      '',
-      `현재 위치  ${formatLocation(this.saveData.progress)} (임시) · 슬롯 1`,
-    ];
-    this.add
-      .text(240, 90, lines.join('\n'), pixelTextStyle(11, palette.paperDim, { align: 'center', lineSpacing: 3 }))
-      .setOrigin(0.5, 0);
+    // Mouse aiming uses a crosshair; the scene's InputPlugin is also used for
+    // pointer world coordinates. (Our InputService is `this.controls`.)
+    this.game.canvas.style.cursor = 'crosshair';
+    this.input.on(Phaser.Input.Events.POINTER_MOVE, this.handlePointerActivity);
+    this.input.on(Phaser.Input.Events.POINTER_DOWN, this.handlePointerActivity);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown);
 
-    this.timeText = this.add.text(240, 162, '', pixelTextStyle(11, palette.cyan)).setOrigin(0.5, 0);
-    this.add
-      .text(240, 184, 'Esc / B : 타이틀로 돌아가기 (자동 저장)', pixelTextStyle(11, palette.paperMuted))
-      .setOrigin(0.5, 0);
-    this.saveStatusText = this.add
-      .text(240, 206, '', pixelTextStyle(11, palette.amber))
-      .setOrigin(0.5, 0);
-
-    this.add.text(14, 250, 'M0 PREVIEW', pixelTextStyle(11, palette.paperMuted));
-    this.add
-      .text(GAME_WIDTH - 12, 250, `v${services.version}`, pixelTextStyle(11, palette.paperMuted))
-      .setOrigin(1, 0);
-
-    this.refreshTimeText();
-    addStorageNotice(this, this.save.isPersistent);
-    this.cameras.main.fadeIn(180, 5, 9, 11);
+    this.updateStorageNotice();
+    cam.fadeIn(180, 5, 9, 11);
   }
 
-  update(_time: number, delta: number): void {
-    if (!this.sys.isActive()) return;
+  update(_time: number, deltaMs: number): void {
+    if (!this.sys.isActive() || this.exiting) return;
 
-    if (this.controls.wasPressed('back')) {
-      this.persist();
-      this.scene.start('Title');
+    const dt = clamp(Math.max(0, deltaMs) / 1000, 0, 0.1);
+    if (deltaMs > 0) this.fps += (1000 / deltaMs - this.fps) * 0.1;
+
+    if (this.controls.wasPressed('debugToggle')) this.debugVisible = !this.debugVisible;
+    if (this.controls.wasPressed('pause')) {
+      this.exitToTitle();
       return;
     }
 
-    this.pendingMs += Math.max(0, delta);
-    this.saveTimer += delta;
+    const current = this.sim.getState();
+    const aim = this.computeAim(current.x, current.y);
+    const frameInput = makeFrameInput({
+      moveX: (this.controls.isDown('moveRight') ? 1 : 0) - (this.controls.isDown('moveLeft') ? 1 : 0),
+      reel: (this.controls.isDown('moveDown') ? 1 : 0) - (this.controls.isDown('moveUp') ? 1 : 0),
+      jumpPressed: this.controls.wasPressed('jump'),
+      jumpHeld: this.controls.isDown('jump'),
+      dashPressed: this.controls.wasPressed('dash'),
+      grapplePressed: this.controls.wasPressed('grapple'),
+      grappleHeld: this.controls.isDown('grapple'),
+      respawnPressed: this.controls.wasPressed('respawn'),
+      aimX: aim.x,
+      aimY: aim.y,
+    });
+
+    this.sim.advance(dt, frameInput);
+    this.handleSimEvents(this.sim.drainEvents());
+
+    const state = this.sim.getState();
+    const renderPos = this.sim.getRenderPosition(this.sim.getAlpha());
+    this.view.drawWorld(state, renderPos, state.elapsed);
+    this.view.drawDebug(this.debugVisible, state, renderPos, this.fps, this.sim.getLastStepCount());
+    this.updateCamera(renderPos, state.vx, state.vy, dt);
+
+    // Keep play time accruing into the shared save slot (M0 behavior).
+    this.pendingPlayMs += Math.max(0, deltaMs);
+    this.saveTimer += Math.max(0, deltaMs);
     if (this.saveTimer >= AUTOSAVE_INTERVAL_MS) {
       this.saveTimer = 0;
-      this.persist();
+      this.persistPlayTime();
     }
-    this.refreshTimeText();
   }
 
-  private persist(): void {
-    if (this.pendingMs >= 1) {
-      const whole = Math.round(this.pendingMs);
+  private computeAim(playerX: number, playerY: number): { x: number; y: number } {
+    const stick = this.controls.getStick('right');
+    const stickMagnitude = Math.hypot(stick.x, stick.y);
+    if (stickMagnitude > 0.25) {
+      this.stickAim = normalize(stick.x, stick.y);
+      this.usingGamepadAim = true;
+    }
+    if (this.usingGamepadAim) return { x: this.stickAim.x, y: this.stickAim.y };
+
+    const facing = this.sim.getState().facing;
+    if (!this.hasPointerAim) return { x: facing, y: 0 };
+
+    const pointer = this.input.activePointer;
+    const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    const ax = worldPoint.x - playerX;
+    const ay = worldPoint.y - playerY;
+    if (Math.hypot(ax, ay) < 1e-3) return { x: facing, y: 0 };
+    return { x: ax, y: ay };
+  }
+
+  private handleSimEvents(events: readonly SimEvent[]): void {
+    for (const event of events) {
+      switch (event.type) {
+        case 'land':
+          // Normal jumps land at ~252 px/s; only heavier falls should rumble.
+          if (event.speed > 300 && this.settings.screenShake) {
+            this.cameras.main.shake(60, 0.004);
+          }
+          break;
+        case 'dash':
+          if (this.settings.screenShake) this.cameras.main.shake(40, 0.003);
+          break;
+        case 'respawn':
+          this.snapCameraNextFrame = true;
+          this.cameras.main.flash(140, 6, 10, 12);
+          if (event.reason === 'manual') {
+            this.view.hideGoal();
+            this.view.showToast('처음부터 다시');
+          } else {
+            this.view.showToast('체크포인트로 복귀');
+          }
+          break;
+        case 'checkpoint':
+          this.view.showToast('체크포인트 활성화');
+          break;
+        case 'goal':
+          if (this.settings.screenShake) this.cameras.main.shake(120, 0.005);
+          this.cameras.main.flash(160, 180, 240, 220);
+          this.view.showGoal(event.time);
+          this.persistPlayTime();
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  private updateCamera(pos: { x: number; y: number }, vx: number, vy: number, dt: number): void {
+    const lookX = clamp(vx * 0.22, -48, 48);
+    const lookY = clamp(vy * 0.1, -20, 24);
+    const maxX = Math.max(0, this.level.widthPx - GAME_WIDTH);
+    const maxY = Math.max(0, this.level.heightPx - GAME_HEIGHT);
+    const targetX = clamp(pos.x + lookX - GAME_WIDTH / 2, 0, maxX);
+    const targetY = clamp(pos.y - 12 + lookY - GAME_HEIGHT / 2, 0, maxY);
+
+    if (this.snapCameraNextFrame) {
+      this.snapCameraNextFrame = false;
+      this.cameraX = targetX;
+      this.cameraY = targetY;
+    } else {
+      const kx = 1 - Math.exp(-7 * Math.max(dt, 0.0001));
+      const ky = 1 - Math.exp(-5.5 * Math.max(dt, 0.0001));
+      this.cameraX += (targetX - this.cameraX) * kx;
+      this.cameraY += (targetY - this.cameraY) * ky;
+    }
+    this.cameras.main.setScroll(Math.round(this.cameraX), Math.round(this.cameraY));
+  }
+
+  private persistPlayTime(): void {
+    if (this.pendingPlayMs >= 1) {
+      const whole = Math.round(this.pendingPlayMs);
       this.saveData.playTimeMs += whole;
-      this.pendingMs -= whole;
+      this.pendingPlayMs -= whole;
     }
     const ok = this.save.persistSlot(this.saveData);
-    this.saveStatusText.setText(ok ? '' : '저장에 실패했습니다. 저장 공간을 확인해 주세요.');
-    this.refreshTimeText();
+    this.saveFailed = !ok;
+    this.updateStorageNotice();
   }
 
-  private refreshTimeText(): void {
-    const total = this.saveData.playTimeMs + Math.max(0, this.pendingMs);
-    this.timeText.setText(`플레이 시간  ${formatPlayTime(total)}  ·  3초마다 자동 저장`);
+  private updateStorageNotice(): void {
+    if (!this.save.isPersistent) {
+      this.view.setNotice('저장소를 사용할 수 없어 이번 세션에만 기록됩니다');
+    } else if (this.saveFailed) {
+      this.view.setNotice('저장에 실패했습니다. 저장 공간을 확인해 주세요');
+    } else {
+      this.view.setNotice(null);
+    }
   }
+
+  private exitToTitle(): void {
+    if (this.exiting) return;
+    this.exiting = true;
+    this.persistPlayTime();
+    this.scene.start('Title');
+  }
+
+  private readonly handlePointerActivity = (): void => {
+    this.usingGamepadAim = false;
+    this.hasPointerAim = true;
+  };
+
+  private readonly handleShutdown = (): void => {
+    this.input.off(Phaser.Input.Events.POINTER_MOVE, this.handlePointerActivity);
+    this.input.off(Phaser.Input.Events.POINTER_DOWN, this.handlePointerActivity);
+    this.game.canvas.style.cursor = '';
+  };
 }

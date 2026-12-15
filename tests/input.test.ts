@@ -122,6 +122,41 @@ describe('InputService keyboard', () => {
     expect(letter.defaultPrevented).toBe(false);
   });
 
+  it('maps stage system keys (pause, respawn, debug) without letting W trigger jump', () => {
+    const { target, input } = setup();
+
+    target.dispatchEvent(keyEvent('keydown', 'Escape'));
+    input.beginFrame();
+    expect(input.wasPressed('pause')).toBe(true);
+    expect(input.wasPressed('back')).toBe(true);
+    input.endFrame();
+    target.dispatchEvent(keyEvent('keyup', 'Escape'));
+
+    target.dispatchEvent(keyEvent('keydown', 'KeyR'));
+    target.dispatchEvent(keyEvent('keydown', 'F1'));
+    input.beginFrame();
+    expect(input.wasPressed('respawn')).toBe(true);
+    expect(input.wasPressed('debugToggle')).toBe(true);
+    input.endFrame();
+    target.dispatchEvent(keyEvent('keyup', 'KeyR'));
+    target.dispatchEvent(keyEvent('keyup', 'F1'));
+    input.beginFrame(); // release frame so the next debug key starts a fresh press
+    input.endFrame();
+
+    target.dispatchEvent(keyEvent('keydown', 'Backquote'));
+    input.beginFrame();
+    expect(input.wasPressed('debugToggle')).toBe(true);
+    input.endFrame();
+    target.dispatchEvent(keyEvent('keyup', 'Backquote'));
+
+    // W is reel-in/move-up only; it must not also fire jump while swinging.
+    target.dispatchEvent(keyEvent('keydown', 'KeyW'));
+    input.beginFrame();
+    expect(input.isDown('moveUp')).toBe(true);
+    expect(input.isDown('jump')).toBe(false);
+    expect(input.wasPressed('jump')).toBe(false);
+  });
+
   it('supports consume() and clears keys on window blur', () => {
     const { target, input } = setup();
     target.dispatchEvent(keyEvent('keydown', 'Escape'));
@@ -211,6 +246,39 @@ describe('InputService gamepad', () => {
     expect(input.wasPressed('moveLeft')).toBe(true);
     expect(input.isDown('moveRight')).toBe(false);
     expect(input.wasReleased('moveRight')).toBe(true);
+  });
+
+  it('maps gamepad Start to pause and exposes deadzoned analog sticks', () => {
+    const { input, padState } = setup();
+    input.beginFrame();
+    expect(input.getStick('left')).toEqual({ x: 0, y: 0 });
+    expect(input.getStick('right')).toEqual({ x: 0, y: 0 });
+    input.endFrame();
+
+    padState.buttons[9]!.pressed = true; // Start
+    padState.axes[0] = 0.2; // inside deadzone
+    padState.axes[1] = -1;
+    padState.axes[2] = 0.6;
+    padState.axes[3] = 0.8;
+    input.beginFrame();
+    expect(input.wasPressed('pause')).toBe(true);
+    expect(input.wasPressed('back')).toBe(false);
+    const left = input.getStick('left');
+    expect(left.y).toBeLessThan(-0.9);
+    expect(Math.hypot(left.x, left.y)).toBeCloseTo(1, 4);
+    const right = input.getStick('right');
+    const rightLength = Math.hypot(right.x, right.y);
+    expect(rightLength).toBeCloseTo(1, 5);
+    expect(right.x / right.y).toBeCloseTo(0.6 / 0.8, 5);
+  });
+
+  it('returns zero sticks when no gamepad is connected', () => {
+    const target = new EventTarget();
+    const input = new InputService(target, { getGamepads: () => [] });
+    input.attach();
+    input.beginFrame();
+    expect(input.getStick('left')).toEqual({ x: 0, y: 0 });
+    expect(input.getStick('right')).toEqual({ x: 0, y: 0 });
   });
 
   it('maps D-pad buttons and action buttons', () => {
