@@ -1,0 +1,29 @@
+# 크레딧 및 라이선스
+
+## 게임
+
+- **WebGame2** (가제) — 기획·개발: CaffeineSongsari
+
+## 사용 중인 소프트웨어와 폰트
+
+| 이름 | 용도 | 라이선스 | 출처 |
+| --- | --- | --- | --- |
+| [Phaser](https://phaser.io/) 3.90.0 | 게임 엔진 | MIT | <https://github.com/phaserjs/phaser> |
+| [Vite](https://vite.dev/) 7 | 빌드 도구 (개발용) | MIT | <https://github.com/vitejs/vite> |
+| [TypeScript](https://www.typescriptlang.org/) 5.9 | 언어 (개발용) | Apache-2.0 | <https://github.com/microsoft/TypeScript> |
+| [Vitest](https://vitest.dev/) 3 | 테스트 러너 (개발용) | MIT | <https://github.com/vitest-dev/vitest> |
+| [Galmuri11](https://github.com/quiple/galmuri) | 한글 픽셀 폰트 | SIL Open Font License 1.1 | © quiple. 라이선스 전문: [`public/licenses/galmuri-OFL.md`](public/licenses/galmuri-OFL.md) |
+
+## 그래픽·사운드
+
+- **M0 임시 그래픽**: 타이틀·메뉴·배경의 모든 픽셀 아트는 외부 이미지 없이 Phaser Graphics 코드로 직접 생성했습니다.
+- **사운드**: 아직 없습니다.
+
+## 무료 에셋 도입 규칙
+
+M1 이후 CC0 등 무료 에셋을 도입할 때는 아래 표에 **에셋명, 제작자, 출처 URL, 라이선스**를 빠짐없이 기록합니다.
+라이선스 조건(저작자 표시 의무, 재배포 금지 등)이 있는 에셋은 사용 전에 프로젝트 적합 여부를 확인합니다.
+
+| 에셋 | 제작자 | 출처 | 라이선스 | 사용 위치 |
+| --- | --- | --- | --- | --- |
+| _(아직 없음)_ | | | | |

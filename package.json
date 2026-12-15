@@ -1,0 +1,23 @@
+{
+  "name": "webgame2",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "description": "이끼에 잠식된 폐허를 누비는 횡스크롤 스윙 액션 플랫포머 (가제)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "phaser": "3.90.0"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "3.2.7"
+  }
+}
