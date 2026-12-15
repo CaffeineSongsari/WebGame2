@@ -1,24 +1,8 @@
 import { PLAYER_HALF_H, TILE_SIZE } from '../constants';
 import { TileGrid, TileKind } from '../collision/TileGrid';
+import type { LevelCheckpoint, LevelData } from './types';
 
-export interface LevelCheckpoint {
-  id: string; // 'start' | 'cp1' | 'cp2'
-  /** Player-center x while standing at this checkpoint (px). */
-  x: number;
-  /** Player-center y while standing (px) = groundTopY - PLAYER_HALF_H. */
-  y: number;
-}
-
-export interface LevelData {
-  id: string;
-  name: string;
-  grid: TileGrid;
-  spawn: { x: number; y: number };
-  checkpoints: readonly LevelCheckpoint[];
-  goalTile: { tx: number; ty: number; x: number; y: number };
-  widthPx: number;
-  heightPx: number;
-}
+export type { LevelCheckpoint, LevelData } from './types';
 
 /**
  * M1 grey-box test course: 64 columns x 30 rows of 16px tiles (1024x480 px).

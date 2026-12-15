@@ -4,18 +4,22 @@ import type { InputService } from '../core/input/InputService';
 import type { SaveService } from '../core/save/SaveService';
 import type { SaveSlotData, SettingsData } from '../core/save/types';
 import { getServices } from '../core/services';
-import { createTestLevel, type LevelData } from '../gameplay/level/testLevel';
+import type { SimEvent } from '../gameplay/combat/state';
+import { FIXED_DT } from '../gameplay/constants';
+import { createCombatLevel } from '../gameplay/level/combatLevel';
+import type { LevelData } from '../gameplay/level/types';
 import { clamp, normalize } from '../gameplay/math';
-import { makeFrameInput, Simulation, type SimEvent } from '../gameplay/Simulation';
+import { makeFrameInput, Simulation } from '../gameplay/Simulation';
 import { StageRenderer } from '../render/StageRenderer';
 
 const PRIMARY_SLOT = 1;
 const AUTOSAVE_INTERVAL_MS = 3000;
 
 /**
- * M1 playable stage: grey-box swing course. Owns the Phaser side of the stage:
- * input sampling, fixed-step simulation, camera, events/HUD feedback, debug
- * toggle and play-time autosave. Simulation itself is pure (see Simulation.ts).
+ * M2 playable stage: combat test room (enemies, projectiles, attacks). Owns the
+ * Phaser side of the stage: input sampling, fixed-step simulation, camera,
+ * events/HUD feedback, debug toggle and play-time autosave. Simulation itself
+ * is pure (see Simulation.ts).
  */
 export class StageScene extends Phaser.Scene {
   private controls!: InputService;
@@ -63,8 +67,8 @@ export class StageScene extends Phaser.Scene {
     this.snapCameraNextFrame = false;
     this.fps = 60;
 
-    this.level = createTestLevel();
-    this.sim = new Simulation(this.level);
+    this.level = createCombatLevel();
+    this.sim = new Simulation(this.level, FIXED_DT, { maxHp: this.saveData.progress.maxHp });
     this.view = new StageRenderer(this, this.level);
 
     const cam = this.cameras.main;
@@ -112,6 +116,7 @@ export class StageScene extends Phaser.Scene {
       dashPressed: this.controls.wasPressed('dash'),
       grapplePressed: this.controls.wasPressed('grapple'),
       grappleHeld: this.controls.isDown('grapple'),
+      attackPressed: this.controls.wasPressed('attack'),
       respawnPressed: this.controls.wasPressed('respawn'),
       aimX: aim.x,
       aimY: aim.y,
@@ -121,9 +126,18 @@ export class StageScene extends Phaser.Scene {
     this.handleSimEvents(this.sim.drainEvents());
 
     const state = this.sim.getState();
+    const enemies = this.sim.getEnemies();
+    const projectiles = this.sim.getProjectiles();
     const renderPos = this.sim.getRenderPosition(this.sim.getAlpha());
-    this.view.drawWorld(state, renderPos, state.elapsed);
-    this.view.drawDebug(this.debugVisible, state, renderPos, this.fps, this.sim.getLastStepCount());
+    this.view.drawWorld(state, enemies, projectiles, renderPos, state.elapsed);
+    this.view.drawDebug(
+      this.debugVisible,
+      state,
+      enemies,
+      renderPos,
+      this.fps,
+      this.sim.getLastStepCount(),
+    );
     this.updateCamera(renderPos, state.vx, state.vy, dt);
 
     // Keep play time accruing into the shared save slot (M0 behavior).
@@ -158,6 +172,10 @@ export class StageScene extends Phaser.Scene {
   private handleSimEvents(events: readonly SimEvent[]): void {
     for (const event of events) {
       switch (event.type) {
+        case 'attach':
+        case 'release':
+        case 'jump':
+          break;
         case 'land':
           // Normal jumps land at ~252 px/s; only heavier falls should rumble.
           if (event.speed > 300 && this.settings.screenShake) {
@@ -166,6 +184,36 @@ export class StageScene extends Phaser.Scene {
           break;
         case 'dash':
           if (this.settings.screenShake) this.cameras.main.shake(40, 0.003);
+          break;
+        case 'attack':
+          // Tiny kick for momentum slashes; the hit itself shakes harder.
+          if (event.momentum && this.settings.screenShake) {
+            this.cameras.main.shake(40, 0.002);
+          }
+          break;
+        case 'hit': {
+          this.view.spawnHitEffect(event);
+          if (this.settings.screenShake && !event.blocked) {
+            if (event.killed || event.momentum) {
+              this.cameras.main.shake(90, 0.006);
+            } else {
+              this.cameras.main.shake(50, 0.003);
+            }
+          }
+          break;
+        }
+        case 'enemyDied':
+          // Kill feedback is covered by the hit popup/sparks; no extra shake.
+          break;
+        case 'playerHurt':
+          this.cameras.main.flash(140, 190, 60, 48);
+          if (this.settings.screenShake) this.cameras.main.shake(80, 0.007);
+          break;
+        case 'playerDied':
+          this.view.showToast('쓰러졌습니다');
+          break;
+        case 'projectileBurst':
+          this.view.spawnProjectileBurst(event.x, event.y, event.hitPlayer);
           break;
         case 'respawn':
           this.snapCameraNextFrame = true;
@@ -186,8 +234,10 @@ export class StageScene extends Phaser.Scene {
           this.view.showGoal(event.time);
           this.persistPlayTime();
           break;
-        default:
-          break;
+        default: {
+          const unreachable: never = event;
+          void unreachable;
+        }
       }
     }
   }
