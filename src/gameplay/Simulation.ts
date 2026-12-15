@@ -19,6 +19,7 @@ import {
   momentumBonusDamage,
   type AttackDefinition,
 } from './combat/attacks';
+import { createBoss, resetBoss, updateBossAi, type BossEntity } from './combat/boss';
 import {
   ENEMY_CONFIGS,
   ENEMY_GRAPPLE_CONE,
@@ -75,7 +76,7 @@ import {
 } from './constants';
 import { adjustRopeLength, applyRopeConstraint } from './grapple/rope';
 import { findGrappleTarget } from './grapple/targeting';
-import type { LevelData } from './level/types';
+import type { BossSpawn, LevelData } from './level/types';
 import { approach, clamp, lerp, signOr } from './math';
 
 export type {
@@ -107,6 +108,8 @@ export const MOMENTUM_HITSTOP_BONUS = 0.02;
 export const BLOCKED_HITSTOP = 0.02;
 /** Invulnerability granted on respawn (seconds). */
 export const RESPAWN_IFRAME_TIME = 1.0;
+/** Guard-broken stagger duration applied to the boss by finishers / Momentum Slashes. */
+export const BOSS_GUARD_BREAK_TIME = 1.8;
 
 /** One rendered frame worth of player intent, sampled from InputService. */
 export interface FrameInput {
@@ -206,6 +209,8 @@ export class Simulation {
   private readonly snap: PlayerSnapshot;
 
   private readonly enemies: EnemyEntity[];
+  private readonly bossSpawn: BossSpawn | null;
+  private readonly boss: BossEntity | null;
   private projectiles: ProjectileSnapshot[] = [];
   private nextProjectileId = 1;
 
@@ -241,6 +246,7 @@ export class Simulation {
   private atkBuffered = false;
   private atkHitbox: Hitbox | null = null;
   private readonly atkHitIds = new Set<number>();
+  private atkBossHit = false;
   private comboNextStep: AttackStep = 1;
   private comboWindowTimer = 0;
 
@@ -263,6 +269,8 @@ export class Simulation {
       Math.max(0, level.checkpoints.length - 1),
     );
     this.enemies = createEnemyEntities(level.enemies);
+    this.bossSpawn = level.boss ?? null;
+    this.boss = this.bossSpawn ? createBoss(this.bossSpawn) : null;
     this.snap = {
       x: level.spawn.x,
       y: level.spawn.y,
@@ -382,6 +390,11 @@ export class Simulation {
     return this.projectiles;
   }
 
+  /** Active boss entity for boss stages, or null for regular stages. */
+  getBoss(): BossEntity | null {
+    return this.boss;
+  }
+
   /** 0..1 interpolation factor between the previous and current fixed step. */
   getAlpha(): number {
     return clamp(this.accumulator / this.dt, 0, 1);
@@ -476,6 +489,7 @@ export class Simulation {
     this.atkBuffered = false;
     this.atkHitbox = null;
     this.atkHitIds.clear();
+    this.atkBossHit = false;
     this.comboWindowTimer = 0;
     this.comboNextStep = 1;
   }
@@ -530,6 +544,7 @@ export class Simulation {
     s.deadTimer = 0;
     this.resetRopeFields();
     this.resetEnemiesAndProjectiles();
+    if (this.boss && this.bossSpawn) resetBoss(this.boss, this.bossSpawn);
 
     this.prevX = spawn.x;
     this.prevY = spawn.y;
@@ -576,6 +591,7 @@ export class Simulation {
     this.prevX = s.x;
     this.prevY = s.y;
     this.resetEnemiesAndProjectiles();
+    if (this.boss && this.bossSpawn) resetBoss(this.boss, this.bossSpawn);
     this.syncView();
     this.emit({ type: 'respawn', reason });
   }
@@ -700,6 +716,7 @@ export class Simulation {
       this.atkPhaseTimer = def.active;
       this.atkPhaseTotal = def.active;
       this.atkHitIds.clear();
+      this.atkBossHit = false;
     } else if (this.atkPhase === 'active') {
       this.atkPhase = 'recovery';
       this.atkPhaseTimer = def.recovery;
@@ -716,6 +733,7 @@ export class Simulation {
       this.atkBuffered = false;
       this.atkHitbox = null;
       this.atkHitIds.clear();
+      this.atkBossHit = false;
       this.comboNextStep = (step < 3 ? step + 1 : 1) as AttackStep;
       this.comboWindowTimer = COMBO_WINDOW;
     }
@@ -729,6 +747,7 @@ export class Simulation {
     this.atkPhaseTimer = def.startup;
     this.atkPhaseTotal = def.startup;
     this.atkHitIds.clear();
+    this.atkBossHit = false;
     this.atkHitbox = null;
     this.atkBuffered = false;
     this.comboWindowTimer = 0;
@@ -859,6 +878,115 @@ export class Simulation {
       if (!hitboxesOverlap(hitbox, enemyBox)) continue;
       this.atkHitIds.add(enemy.id);
       this.resolvePlayerAttackHit(enemy, def);
+    }
+    const boss = this.boss;
+    if (boss && boss.alive && !this.atkBossHit) {
+      const bossBox: Hitbox = { x: boss.x, y: boss.y, halfW: boss.halfW, halfH: boss.halfH };
+      if (hitboxesOverlap(hitbox, bossBox)) {
+        this.atkBossHit = true;
+        this.resolveBossHit(boss, def);
+      }
+    }
+  }
+
+  private resolveBossHit(boss: BossEntity, def: AttackDefinition): void {
+    const s = this.snap;
+    const momentum = this.atkMomentum;
+    const guardBreakMove = attackBreaksGuard(def.step, momentum);
+    const knockDir: 1 | -1 = s.facing;
+    const bonus = momentum ? momentumBonusDamage(this.atkMomentumSpeed) : 0;
+    const invulnerable = boss.invulnTimer > 0;
+    const armorActive = boss.guardBrokenTimer <= 0;
+
+    if (invulnerable || (armorActive && !guardBreakMove)) {
+      boss.hurtFlash = Math.max(boss.hurtFlash, 0.06);
+      this.hitstopTimer = Math.max(this.hitstopTimer, BLOCKED_HITSTOP);
+      this.emit({
+        type: 'hit',
+        x: boss.x,
+        y: boss.y - 4,
+        enemyId: 0,
+        enemyType: 'boss',
+        damage: 0,
+        bonus: 0,
+        momentum,
+        guardBroken: false,
+        blocked: true,
+        killed: false,
+        dirX: knockDir,
+      });
+      return;
+    }
+
+    const breaksGuardNow = guardBreakMove && armorActive;
+    if (guardBreakMove) {
+      boss.guardBrokenTimer = Math.max(boss.guardBrokenTimer, BOSS_GUARD_BREAK_TIME);
+    }
+    const damage = def.damage + bonus;
+    boss.hp = Math.max(0, boss.hp - damage);
+    boss.hurtFlash = 0.16;
+    const killed = boss.hp <= 0;
+    this.hitstopTimer = Math.max(
+      this.hitstopTimer,
+      def.hitstop + (momentum ? MOMENTUM_HITSTOP_BONUS : 0),
+    );
+    this.emit({
+      type: 'hit',
+      x: boss.x,
+      y: boss.y - 4,
+      enemyId: 0,
+      enemyType: 'boss',
+      damage,
+      bonus,
+      momentum,
+      guardBroken: breaksGuardNow,
+      blocked: false,
+      killed,
+      dirX: knockDir,
+    });
+    if (killed) {
+      boss.alive = false;
+      boss.state = 'dead';
+      boss.stateTimer = 1.1;
+      boss.vx = 0;
+      boss.vy = 0;
+      this.emit({ type: 'bossDefeated', x: boss.x, y: boss.y });
+    }
+  }
+
+  private updateBossEncounter(dt: number): void {
+    const boss = this.boss;
+    if (!boss) return;
+    const s = this.snap;
+    const playerView: EnemyPlayerView = {
+      x: s.x,
+      y: s.y,
+      alive: s.deadTimer <= 0 && !s.finished,
+    };
+    const out = updateBossAi(boss, playerView, dt);
+    if (out.impact !== 'none') {
+      this.emit({ type: 'bossImpact', kind: out.impact, x: boss.x, y: boss.y + boss.halfH });
+    }
+    if (out.meleeHitbox) {
+      const hb = out.meleeHitbox;
+      const playerBox: Hitbox = { x: s.x, y: s.y, halfW: PLAYER_HALF_W, halfH: PLAYER_HALF_H };
+      if (hitboxesOverlap(hb, playerBox)) {
+        this.hurtPlayer(hb.damage, 'melee', hb.knockbackX >= 0 ? 1 : -1);
+      }
+    }
+    for (const spawn of out.projectiles) {
+      this.projectiles.push({
+        id: this.nextProjectileId,
+        kind: spawn.kind,
+        x: spawn.x,
+        y: spawn.y,
+        vx: spawn.vx,
+        vy: spawn.vy,
+        radius: spawn.radius,
+        damage: spawn.damage,
+        ttl: spawn.ttl,
+      });
+      this.nextProjectileId += 1;
     }
   }
 
@@ -1288,9 +1416,10 @@ export class Simulation {
     // --- player attack hits --------------------------------------------------------
     this.resolvePlayerAttackHits();
 
-    // --- enemies, projectiles ------------------------------------------------------
+    // --- enemies, boss, projectiles -------------------------------------------------
     if (!dead) {
       this.updateEnemies(dt);
+      this.updateBossEncounter(dt);
       this.updateProjectiles(dt);
     }
 
@@ -1318,7 +1447,9 @@ export class Simulation {
       this.respawnAtCheckpoint(fellOut ? 'fall' : 'hazard');
       return;
     }
-    if (this.overlapsTile(TileKind.Goal)) {
+    // Boss stages keep the goal beacon inactive until the boss is defeated.
+    const bossBlocksGoal = this.boss !== null && this.boss.alive;
+    if (!bossBlocksGoal && this.overlapsTile(TileKind.Goal)) {
       s.finished = true;
       s.finishTime = s.elapsed;
       s.target = null;

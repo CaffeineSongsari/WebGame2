@@ -6,13 +6,20 @@ import {
   MOMENTUM_REACH_BONUS,
   MOMENTUM_WINDOW,
 } from '../gameplay/combat/attacks';
+import {
+  BOSS_CHARGE_HITBOX_EXTRA_HALF_W,
+  BOSS_CHARGE_HITBOX_OFFSET_X,
+  BOSS_INTRO_TIME,
+  BOSS_PHASE_SHIFT_TIME,
+  type BossEntity,
+} from '../gameplay/combat/boss';
 import type { EnemyEntity } from '../gameplay/combat/enemies';
 import type { ProjectileSnapshot, SimEvent } from '../gameplay/combat/state';
 import { TileKind, type TileGrid } from '../gameplay/collision/TileGrid';
 import { PLAYER_HALF_H, PLAYER_HALF_W, TILE_SIZE } from '../gameplay/constants';
 import type { LevelData } from '../gameplay/level/types';
 import type { PlayerSnapshot } from '../gameplay/Simulation';
-import { palette } from '../ui/palette';
+import { css, palette } from '../ui/palette';
 import { drawPanel } from '../ui/panel';
 import { pixelTextStyle } from '../ui/text';
 import { CombatFx } from './CombatFx';
@@ -66,10 +73,75 @@ const COLORS = {
   paleAmber: 0xfff1c0,
   paleCyan: 0xf2fffd,
   deepCyan: 0x1f6f7a,
+  // M3 boss additions.
+  bossIronDark: 0x2a3a40,
+  bossIron: 0x46606a,
+  bossIronLight: 0x7b98a1,
+  bossRed: 0xff5a4a,
+  bossRedHot: 0xffd6b8,
+  bossEmber: 0xff7a4c,
 } as const;
 
-const TIMER_PREFIX = 'M2 COMBAT  ·  ';
-const SYSTEM_HINT = 'Esc/Start 타이틀 · R 리스폰 · F1 디버그';
+interface ThemeColors {
+  background: number;
+  checkerA: number;
+  checkerB: number;
+  gridLine: number;
+  border: number;
+  tileBody: number;
+  tileInset: number;
+  tileInsetHi: number;
+  tileShade: number;
+  tileEdgeLight: number;
+  tileEdge: number;
+  tileSide: number;
+  tileRivet: number;
+}
+
+const DEFAULT_THEME: ThemeColors = {
+  background: COLORS.background,
+  checkerA: COLORS.checkerA,
+  checkerB: COLORS.checkerB,
+  gridLine: COLORS.gridLine,
+  border: COLORS.border,
+  tileBody: COLORS.tileBody,
+  tileInset: COLORS.tileInset,
+  tileInsetHi: COLORS.tileInsetHi,
+  tileShade: COLORS.tileShade,
+  tileEdgeLight: COLORS.tileEdgeLight,
+  tileEdge: COLORS.tileEdge,
+  tileSide: COLORS.tileSide,
+  tileRivet: COLORS.tileRivet,
+};
+
+/** Warm, darker "machine core" backdrop for boss arenas (same pixel style). */
+const BOSS_THEME: ThemeColors = {
+  background: 0x120f12,
+  checkerA: 0x151114,
+  checkerB: 0x181316,
+  gridLine: 0x211a1c,
+  border: 0x2e2223,
+  tileBody: 0x332a2c,
+  tileInset: 0x2b2325,
+  tileInsetHi: 0x3f3334,
+  tileShade: 0x241c1e,
+  tileEdgeLight: 0x9a8370,
+  tileEdge: 0x6e5a50,
+  tileSide: 0x51413c,
+  tileRivet: 0x4a3a36,
+};
+
+const BOSS_NAME = '이끼 수호기계';
+const BOSS_DEATH_TIME = 1.1;
+const BOSS_BAR_X = 128;
+const BOSS_BAR_Y = 238;
+const BOSS_BAR_W = 224;
+const BOSS_BAR_H = 6;
+const BOSS_VINE_X = [-23, -8, 10, 23] as const;
+const BOSS_VINE_LEN = [9, 7, 10, 8] as const;
+
+const DEFAULT_STAGE_LABEL = 'STAGE';
+const SYSTEM_HINT = 'Esc/Start 일시정지 · R 리스폰 · F1 디버그';
 const BOTTOM_HINT =
   'A/D 이동 · Space 점프 · Shift 대시 · J/좌클릭/X 공격 · K/우클릭/RT 후크 · W/S 릴';
 
@@ -143,16 +215,24 @@ export class StageRenderer {
   private readonly debugBg: Phaser.GameObjects.Graphics;
   private readonly debugText: Phaser.GameObjects.Text;
 
+  private readonly theme: ThemeColors;
   private readonly hudGfx: Phaser.GameObjects.Graphics;
   private readonly timerText: Phaser.GameObjects.Text;
   private readonly momentumText: Phaser.GameObjects.Text;
+  private readonly bossHpText: Phaser.GameObjects.Text;
+  private readonly bossNameText: Phaser.GameObjects.Text;
+  private readonly bossPhaseText: Phaser.GameObjects.Text;
+  private bossUiKey = '';
   private readonly noticeText: Phaser.GameObjects.Text;
   private readonly noticeBg: Phaser.GameObjects.Rectangle;
   private readonly toastText: Phaser.GameObjects.Text;
   private toastTween: Phaser.Tweens.Tween | null = null;
 
   private readonly goalOverlay: Phaser.GameObjects.Container;
+  private readonly goalTitleText: Phaser.GameObjects.Text;
   private readonly goalTimeText: Phaser.GameObjects.Text;
+  private readonly goalHintText: Phaser.GameObjects.Text;
+  private readonly timerPrefix: string;
 
   // HUD layout (measured from the actual font metrics once at creation).
   private readonly timerRight: number;
@@ -174,10 +254,11 @@ export class StageRenderer {
   // signature has no projectile parameter) to draw projectile outlines.
   private lastProjectiles: readonly ProjectileSnapshot[] = [];
 
-  constructor(scene: Phaser.Scene, level: LevelData) {
+  constructor(scene: Phaser.Scene, level: LevelData, stageLabel: string = DEFAULT_STAGE_LABEL) {
     this.scene = scene;
     this.level = level;
     this.lastNow = scene.time.now;
+    this.theme = level.boss ? BOSS_THEME : DEFAULT_THEME;
 
     this.buildStaticLayer();
 
@@ -198,7 +279,7 @@ export class StageRenderer {
     this.hudGfx = scene.add.graphics().setScrollFactor(0).setDepth(95);
 
     this.timerText = scene.add
-      .text(8, 2, `${TIMER_PREFIX}00:00.00`, pixelTextStyle(11, palette.paper))
+      .text(8, 2, `${stageLabel}  ·  00:00.00`, pixelTextStyle(11, palette.paper))
       .setScrollFactor(0)
       .setDepth(100);
     const hintText = scene.add
@@ -212,6 +293,7 @@ export class StageRenderer {
       .setDepth(100);
 
     // Keep the hearts between the timer and the system hint without overlap.
+    this.timerPrefix = `${stageLabel}  ·  `;
     this.timerRight = 8 + Math.ceil(this.timerText.width);
     this.hintLeft = GAME_WIDTH - 8 - Math.ceil(hintText.width);
 
@@ -219,6 +301,25 @@ export class StageRenderer {
       .text(0, 0, '', pixelTextStyle(11, palette.cyan))
       .setScrollFactor(0)
       .setDepth(96)
+      .setVisible(false);
+
+    // --- Boss bar labels (hidden until a boss is present) --------------------
+    this.bossHpText = scene.add
+      .text(BOSS_BAR_X, 221, '', pixelTextStyle(11, palette.paperDim))
+      .setScrollFactor(0)
+      .setDepth(100)
+      .setVisible(false);
+    this.bossNameText = scene.add
+      .text(GAME_WIDTH / 2, 221, BOSS_NAME, pixelTextStyle(11, palette.paper))
+      .setOrigin(0.5, 0)
+      .setScrollFactor(0)
+      .setDepth(100)
+      .setVisible(false);
+    this.bossPhaseText = scene.add
+      .text(BOSS_BAR_X + BOSS_BAR_W, 221, 'PHASE 2', pixelTextStyle(11, COLORS.bossEmber, { fontStyle: 'bold' }))
+      .setOrigin(1, 0)
+      .setScrollFactor(0)
+      .setDepth(100)
       .setVisible(false);
 
     // --- Notice strip (storage unavailable / save failed) -------------------
@@ -257,25 +358,34 @@ export class StageRenderer {
 
     // --- Goal overlay --------------------------------------------------------
     const dim = scene.add.rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT, palette.ink, 0.68).setOrigin(0, 0);
-    const panel = drawPanel(scene, 104, 82, 272, 108);
-    const title = scene.add
-      .text(GAME_WIDTH / 2, 94, '구간 통과!', pixelTextStyle(22, palette.amber, { fontStyle: 'bold' }))
+    const panel = drawPanel(scene, 88, 78, 304, 114);
+    this.goalTitleText = scene.add
+      .text(GAME_WIDTH / 2, 90, '스테이지 클리어!', pixelTextStyle(22, palette.amber, { fontStyle: 'bold' }))
       .setOrigin(0.5, 0);
     this.goalTimeText = scene.add
-      .text(GAME_WIDTH / 2, 128, '', pixelTextStyle(11, palette.cyan))
+      .text(GAME_WIDTH / 2, 124, '', pixelTextStyle(11, palette.cyan))
       .setOrigin(0.5, 0);
-    const hint = scene.add
-      .text(GAME_WIDTH / 2, 154, 'R 다시 도전  ·  Esc/Start 타이틀', pixelTextStyle(11, palette.paperDim))
+    this.goalHintText = scene.add
+      .text(GAME_WIDTH / 2, 140, '', pixelTextStyle(11, palette.paperDim))
+      .setOrigin(0.5, 0);
+    const goalExtra = scene.add
+      .text(GAME_WIDTH / 2, 160, 'R 재도전  ·  Esc/Start 스테이지 선택', pixelTextStyle(11, palette.paperMuted))
       .setOrigin(0.5, 0);
     this.goalOverlay = scene.add
-      .container(0, 0, [dim, panel, title, this.goalTimeText, hint])
+      .container(0, 0, [dim, panel, this.goalTitleText, this.goalTimeText, this.goalHintText, goalExtra])
       .setScrollFactor(0)
       .setDepth(110)
       .setVisible(false);
   }
 
-  showGoal(time: number): void {
-    this.goalTimeText.setText(`기록  ${formatRunTime(time)}`);
+  /**
+   * Show the stage-clear overlay. `options.title` / `options.hint` let the
+   * campaign flow customize the headline (e.g. chapter clear) and the next-step hint.
+   */
+  showGoal(time: number, options: { title?: string; hint?: string; timeLabel?: string } = {}): void {
+    this.goalTitleText.setText(options.title ?? '스테이지 클리어!');
+    this.goalTimeText.setText(`${options.timeLabel ?? '기록'}  ${formatRunTime(time)}`);
+    this.goalHintText.setText(options.hint ?? '');
     this.goalOverlay.setVisible(true);
   }
 
@@ -325,6 +435,16 @@ export class StageRenderer {
     this.fx.spawnProjectileBurst(x, y, hitPlayer);
   }
 
+  /** Boss wall-charge crash / slam landing: sparks, dust puffs and debris. */
+  spawnBossImpact(kind: 'chargeWall' | 'slamLand', x: number, y: number): void {
+    this.fx.spawnBossImpact(kind, x, y);
+  }
+
+  /** Large explosion sparks + flash when the boss is defeated. */
+  spawnBossDefeated(x: number, y: number): void {
+    this.fx.spawnBossDefeated(x, y);
+  }
+
   // --- World rendering -------------------------------------------------------
 
   private advanceClock(): void {
@@ -340,6 +460,7 @@ export class StageRenderer {
     s: Readonly<PlayerSnapshot>,
     enemies: readonly EnemyEntity[],
     projectiles: readonly ProjectileSnapshot[],
+    boss: BossEntity | null,
     position: { x: number; y: number },
     elapsed: number,
   ): void {
@@ -367,14 +488,16 @@ export class StageRenderer {
       }
     }
 
-    // Goal beacon pulse.
+    // Goal beacon pulse (dimmed while a boss still blocks the goal).
     const goal = this.level.goalTile;
     const goalPulse = 0.5 + 0.5 * Math.sin(elapsed * 3.4);
-    g.fillStyle(COLORS.goalCore, 0.16 + 0.2 * goalPulse);
+    const goalLocked = boss !== null && boss.alive;
+    const goalK = goalLocked ? 0.3 : 1;
+    g.fillStyle(COLORS.goalCore, (0.16 + 0.2 * goalPulse) * goalK);
     g.fillRect(goal.x - 7, goal.y - 7, 14, 14);
-    g.fillStyle(COLORS.goalGlow, 0.55 + 0.4 * goalPulse);
+    g.fillStyle(COLORS.goalGlow, (0.55 + 0.4 * goalPulse) * goalK);
     g.fillRect(goal.x - 2, goal.y - 2, 4, 4);
-    g.fillStyle(COLORS.goalGlow, 0.5 + 0.3 * goalPulse);
+    g.fillStyle(COLORS.goalGlow, (0.5 + 0.3 * goalPulse) * goalK);
     g.fillRect(goal.x - 12, goal.y, 3, 1);
     g.fillRect(goal.x + 9, goal.y, 3, 1);
     g.fillRect(goal.x, goal.y - 12, 1, 3);
@@ -405,8 +528,9 @@ export class StageRenderer {
       }
     }
 
-    // Enemies, projectiles, then the player and their slash arcs.
+    // Enemies, boss, projectiles, then the player and their slash arcs.
     this.drawEnemies(g, enemies);
+    if (boss) this.drawBoss(g, boss);
     this.drawProjectiles(g, projectiles);
 
     // Aim preview: dotted line + reticle at the snapped hook point.
@@ -500,8 +624,8 @@ export class StageRenderer {
 
     this.drawPlayer(g, s, px, py);
 
-    this.timerText.setText(`${TIMER_PREFIX}${formatRunTime(elapsed)}`);
-    this.drawHud(s);
+    this.timerText.setText(`${this.timerPrefix}${formatRunTime(elapsed)}`);
+    this.drawHud(s, boss);
 
     // Transient sparks and popups sit above the world layer (depth 25/26).
     this.fx.update(this.frameDt);
@@ -531,7 +655,7 @@ export class StageRenderer {
     this.heartGap = 1;
   }
 
-  private drawHud(s: Readonly<PlayerSnapshot>): void {
+  private drawHud(s: Readonly<PlayerSnapshot>, boss: Readonly<BossEntity> | null): void {
     const g = this.hudGfx;
     g.clear();
     const clock = this.clockSeconds;
@@ -593,6 +717,96 @@ export class StageRenderer {
       const fillW = Math.round((w - 2) * frac);
       if (fillW > 0) fill(g, palette.cyan, x + 1, y + 15, fillW, 2, 1);
     }
+
+    // --- Boss bar (bottom center, just above the controls hint) -------------
+    const showBoss = boss !== null && (boss.alive || boss.stateTimer > 0);
+    this.bossHpText.setVisible(showBoss);
+    this.bossNameText.setVisible(showBoss);
+    this.bossPhaseText.setVisible(showBoss && boss !== null && boss.phase === 2);
+    if (boss && showBoss) {
+      this.drawBossBar(g, boss, clock);
+    } else {
+      this.bossUiKey = '';
+    }
+  }
+
+  private drawBossBar(
+    g: Phaser.GameObjects.Graphics,
+    boss: Readonly<BossEntity>,
+    clock: number,
+  ): void {
+    const bx = BOSS_BAR_X;
+    const by = BOSS_BAR_Y;
+    const bw = BOSS_BAR_W;
+    const bh = BOSS_BAR_H;
+    const phase2 = boss.phase === 2;
+    const broken = boss.guardBrokenTimer > 0;
+    const flash = boss.hurtFlash > 0;
+    const ratio = clamp01(boss.hp / Math.max(1, boss.maxHp));
+    const fillW = ratio > 0 ? Math.max(1, Math.round(bw * ratio)) : 0;
+
+    // Labels: update text/colors only when the displayed state changes.
+    const uiKey = `${Math.ceil(boss.hp)}/${boss.maxHp}|${boss.phase}|${boss.alive ? 1 : 0}`;
+    if (this.bossUiKey !== uiKey) {
+      this.bossUiKey = uiKey;
+      this.bossHpText.setText(`${Math.ceil(boss.hp)}/${boss.maxHp}`);
+      this.bossHpText.setColor(css(phase2 ? COLORS.bossRedHot : palette.paperDim));
+      this.bossNameText.setColor(css(!boss.alive ? palette.paperMuted : phase2 ? COLORS.bossRedHot : palette.paper));
+    }
+
+    // Dark backing + phase-colored frame with end caps.
+    fill(g, palette.ink, bx - 4, by - 3, bw + 8, bh + 6, 0.9);
+    const frame = phase2 ? COLORS.bossEmber : palette.amberDim;
+    fill(g, frame, bx - 2, by - 1, bw + 4, 1, 0.95);
+    fill(g, frame, bx - 2, by + bh, bw + 4, 1, 0.95);
+    fill(g, frame, bx - 2, by, 1, bh, 0.95);
+    fill(g, frame, bx + bw + 1, by, 1, bh, 0.95);
+    const cap = phase2 ? palette.danger : palette.amber;
+    fill(g, cap, bx - 4, by + 1, 2, bh - 2, 0.9);
+    fill(g, cap, bx + bw + 2, by + 1, 2, bh - 2, 0.9);
+
+    // Track.
+    fill(g, 0x1a1416, bx, by, bw, bh, 1);
+    fill(g, 0x2a2022, bx, by + 1, bw, bh - 2, 0.7);
+
+    if (fillW > 0) {
+      if (broken) {
+        // Guard-broken: dimmed cyan hazard-stripe pattern.
+        const pulse = 0.65 + 0.25 * Math.sin(clock * 14);
+        fill(g, 0x123236, bx, by, fillW, bh, 1);
+        for (let x = 0; x < fillW; x += 2) {
+          if (((x >> 1) & 1) === 0) {
+            fill(g, palette.cyan, bx + x, by, Math.min(2, fillW - x), bh, 0.25 + 0.5 * pulse);
+          }
+        }
+        fill(g, palette.cyan, bx, by, fillW, 1, 0.3 + 0.45 * pulse);
+        fill(g, palette.cyan, bx, by + bh - 1, fillW, 1, 0.25 + 0.3 * pulse);
+      } else {
+        const main = phase2 ? COLORS.bossRed : palette.amber;
+        const hi = phase2 ? COLORS.bossRedHot : COLORS.paleAmber;
+        const lo = phase2 ? 0xa8352c : palette.amberDim;
+        fill(g, lo, bx, by, fillW, bh, 1);
+        fill(g, main, bx, by, fillW, bh - 1, 1);
+        fill(g, hi, bx, by, fillW, 1, 0.8);
+        if (phase2 && fillW > 3) {
+          fill(g, 0xfff1e0, bx + fillW - 2, by, 2, bh, 0.55 + 0.35 * Math.sin(clock * 16));
+        }
+      }
+      if (flash) {
+        fill(g, 0xffffff, bx, by, fillW, bh, 0.45 + 0.25 * Math.sin(clock * 40));
+      }
+    }
+
+    // Phase-threshold tick at 50%.
+    const tickX = bx + Math.round(bw * 0.5);
+    fill(g, palette.ink, tickX, by - 2, 1, bh + 4, 0.95);
+    fill(g, phase2 ? COLORS.bossEmber : palette.paperDim, tickX - 1, by - 3, 3, 1, 0.95);
+    fill(g, phase2 ? COLORS.bossEmber : palette.paperDim, tickX - 1, by + bh + 2, 3, 1, 0.95);
+
+    if (flash) {
+      fill(g, 0xffffff, bx - 3, by - 2, bw + 6, 1, 0.5);
+      fill(g, 0xffffff, bx - 3, by + bh + 1, bw + 6, 1, 0.5);
+    }
   }
 
   // --- Debug overlay ---------------------------------------------------------
@@ -611,6 +825,7 @@ export class StageRenderer {
     visible: boolean,
     s: Readonly<PlayerSnapshot>,
     enemies: readonly EnemyEntity[],
+    boss: BossEntity | null,
     position: { x: number; y: number },
     fps: number,
     steps: number,
@@ -678,12 +893,64 @@ export class StageRenderer {
       }
     }
 
-    // Projectile circles + velocity ticks.
+    // Boss AABB, facing marker, guard-break cross and active charge hitbox.
+    if (boss) {
+      const windingUp =
+        boss.state === 'windupVolley' || boss.state === 'windupCharge' || boss.state === 'windupSlam';
+      const bColor = !boss.alive
+        ? palette.paperMuted
+        : boss.invulnTimer > 0
+          ? COLORS.paleCyan
+          : boss.state === 'staggered' || boss.state === 'chargeStun' || boss.guardBrokenTimer > 0
+            ? palette.cyan
+            : boss.state === 'charge'
+              ? COLORS.hitRed
+              : windingUp
+                ? COLORS.enemyAccent
+                : boss.phase === 2
+                  ? COLORS.bossEmber
+                  : palette.amber;
+      g.lineStyle(1, bColor, boss.alive ? 0.95 : 0.45);
+      g.strokeRect(
+        boss.x - boss.halfW + 0.5,
+        boss.y - boss.halfH + 0.5,
+        boss.halfW * 2,
+        boss.halfH * 2,
+      );
+      if (boss.alive) {
+        g.fillStyle(bColor, 0.95);
+        g.fillRect(Math.round(boss.x) - 1, Math.round(boss.y) - 1, 3, 3);
+        const faceX = Math.round(boss.x + boss.facing * (boss.halfW + 3));
+        g.fillRect(faceX - 1, Math.round(boss.y) - 2, 2, 4);
+        if (boss.guardBrokenTimer > 0) {
+          g.lineStyle(1, palette.cyan, 0.9);
+          g.lineBetween(boss.x - 5, boss.y - 5, boss.x + 5, boss.y + 5);
+          g.lineBetween(boss.x + 5, boss.y - 5, boss.x - 5, boss.y + 5);
+        }
+        if (boss.state === 'charge') {
+          const chx = boss.x + boss.facing * BOSS_CHARGE_HITBOX_OFFSET_X;
+          const chw = boss.halfW + BOSS_CHARGE_HITBOX_EXTRA_HALF_W;
+          g.fillStyle(COLORS.hitRed, 0.12);
+          g.fillRect(chx - chw, boss.y - boss.halfH, chw * 2, boss.halfH * 2);
+          g.lineStyle(1, COLORS.hitRed, 0.95);
+          g.strokeRect(chx - chw + 0.5, boss.y - boss.halfH + 0.5, chw * 2, boss.halfH * 2);
+        }
+      }
+    }
+
+    // Projectile outlines + velocity ticks (shockwaves use a wide ground box).
     for (const p of this.lastProjectiles) {
-      g.lineStyle(1, palette.leaf, 0.85);
-      g.strokeCircle(p.x, p.y, p.radius + 0.5);
-      g.lineStyle(1, palette.amber, 0.45);
-      g.lineBetween(p.x, p.y, Math.round(p.x + p.vx * 0.12), Math.round(p.y + p.vy * 0.12));
+      if (p.kind === 'shockwave') {
+        g.lineStyle(1, COLORS.bossEmber, 0.9);
+        g.strokeRect(p.x - 9.5, p.y - 6.5, 19, 13);
+        g.lineStyle(1, palette.amber, 0.5);
+        g.lineBetween(p.x, p.y, Math.round(p.x + p.vx * 0.12), Math.round(p.y + p.vy * 0.12));
+      } else {
+        g.lineStyle(1, palette.leaf, 0.85);
+        g.strokeCircle(p.x, p.y, p.radius + 0.5);
+        g.lineStyle(1, palette.amber, 0.45);
+        g.lineBetween(p.x, p.y, Math.round(p.x + p.vx * 0.12), Math.round(p.y + p.vy * 0.12));
+      }
     }
 
     // Checkpoint trigger boxes.
@@ -723,6 +990,12 @@ export class StageRenderer {
       `atk ${atkStep} ${atk.phase} ${atk.timer.toFixed(2)}/${atk.total.toFixed(2)}${atk.momentum ? ' MOM' : ''}  hs ${s.hitstop.toFixed(3)}`,
       `mom ${s.momentum.ready ? 'READY' : 'off'} spd ${s.momentum.speed.toFixed(0)} left ${s.momentum.timeLeft.toFixed(2)} bonus +${s.momentum.bonus}`,
     ];
+    if (boss) {
+      lines.push(`boss ${boss.state} ${boss.hp}/${boss.maxHp} p${boss.phase} pat ${boss.patternIndex}`);
+      lines.push(
+        `boss inv ${boss.invulnTimer.toFixed(2)} gb ${boss.guardBrokenTimer.toFixed(2)} cd ${boss.actionCooldown.toFixed(2)} st ${boss.stateTimer.toFixed(2)}`,
+      );
+    }
     const shown = Math.min(enemies.length, MAX_DEBUG_ENEMIES);
     for (let i = 0; i < shown; i += 1) {
       const e = enemies[i]!;
@@ -1176,6 +1449,558 @@ export class StageRenderer {
     }
   }
 
+  // --- Boss (M3 "Moss Guardian") -----------------------------------------------
+
+  private drawBoss(g: Phaser.GameObjects.Graphics, boss: Readonly<BossEntity>): void {
+    const ex = Math.round(boss.x);
+    const ey = Math.round(boss.y);
+    const fx = boss.facing;
+    if (!boss.alive || boss.state === 'dead') {
+      this.drawBossDead(g, boss, ex, ey);
+      return;
+    }
+
+    const t = this.clockSeconds;
+    const state = boss.state;
+    const phase2 = boss.phase === 2;
+    const fy = Math.round(boss.floorY);
+    const airH = Math.max(0, fy - (boss.y + boss.halfH));
+    const pulse = 0.5 + 0.5 * Math.sin(t * 18);
+    const fastPulse = 0.5 + 0.5 * Math.sin(t * 30);
+    const broken = boss.guardBrokenTimer > 0 || state === 'chargeStun' || state === 'staggered';
+    const shielding = boss.invulnTimer > 0;
+    const windupVolley = state === 'windupVolley';
+    const windupCharge = state === 'windupCharge';
+    const charging = state === 'charge';
+    const windupSlam = state === 'windupSlam';
+    const slamJump = state === 'slamJump';
+    const recoverSlam = state === 'recoverSlam';
+    const intro = state === 'intro';
+    const phaseShift = state === 'phaseShift';
+    const stunned = state === 'chargeStun';
+    const staggered = state === 'staggered';
+
+    // Core / eye colors: amber in phase 1, red-orange in phase 2.
+    const coreMain = phase2 ? COLORS.bossRed : palette.amber;
+    const coreHot = phase2 ? COLORS.bossRedHot : COLORS.paleAmber;
+    const coreGlow = phase2 ? COLORS.bossEmber : palette.amber;
+
+    // --- Ground shadow (shrinks while airborne during slamJump) -------------
+    const shadowW = Math.max(22, Math.round(58 - airH * 0.24));
+    fill(g, palette.ink, ex - Math.floor(shadowW / 2), fy - 2, shadowW, 4, 0.5 - Math.min(0.25, airH * 0.003));
+    fill(g, palette.ink, ex - Math.floor(shadowW / 2) - 4, fy, shadowW + 8, 2, 0.28);
+
+    // --- Floor telegraphs ----------------------------------------------------
+    if (windupCharge) {
+      // Chevrons + lane dashes showing the locked charge direction.
+      for (let i = 0; i < 4; i += 1) {
+        const off = 40 + i * 16;
+        const a = 0.3 + 0.65 * (0.5 + 0.5 * Math.sin(t * 18 - i * 1.1));
+        const c = i === 0 ? 0xffffff : COLORS.enemyAccent;
+        fill(g, palette.ink, fwdX(ex, fx, off - 1, 9), fy - 11, 9, 11, 0.35 * a);
+        fill(g, c, fwdX(ex, fx, off, 3), fy - 10, 3, 3, a);
+        fill(g, c, fwdX(ex, fx, off + 3, 3), fy - 7, 3, 3, a);
+        fill(g, c, fwdX(ex, fx, off, 3), fy - 4, 3, 3, a);
+      }
+      fill(g, COLORS.enemyAccent, fwdX(ex, fx, 34, 6), fy - 2, 6, 2, 0.35 + 0.35 * pulse);
+      fill(g, COLORS.enemyAccent, fwdX(ex, fx, 44, 10), fy - 2, 10, 2, 0.2 + 0.25 * pulse);
+      fill(g, COLORS.paleAmber, fwdX(ex, fx, 36, 2), fy - 2, 2, 2, 0.45 + 0.3 * pulse);
+    }
+    if (slamJump) {
+      // Landing tick under the airborne boss.
+      fill(g, COLORS.enemyAccent, ex - 8, fy - 2, 16, 2, 0.35 + 0.35 * pulse);
+      fill(g, 0xffffff, ex - 3, fy - 2, 6, 2, 0.35 + 0.35 * pulse);
+    }
+
+    // --- Intro / phase-shift aura rings (behind the body) --------------------
+    if (intro || phaseShift) {
+      const total = intro ? BOSS_INTRO_TIME : BOSS_PHASE_SHIFT_TIME;
+      const prog = clamp01(1 - boss.stateTimer / total);
+      const aura = phase2 ? COLORS.bossEmber : palette.amber;
+      for (let ring = 0; ring < 2; ring += 1) {
+        const p = (prog + ring * 0.5) % 1;
+        const rad = 34 + p * 34;
+        const a = (1 - p) * 0.7;
+        for (let i = 0; i < 12; i += 1) {
+          const ang = (i / 12) * Math.PI * 2 + t * 0.7;
+          const ax = Math.round(ex + Math.cos(ang) * rad);
+          const ay = Math.round(ey - 2 + Math.sin(ang) * rad * 0.72);
+          fill(g, i % 3 === 0 ? 0xffffff : aura, ax - 1, ay - 1, 3, 2, a);
+        }
+      }
+      fill(g, aura, ex - 30, ey - 26, 60, 52, 0.06 + 0.06 * pulse);
+    }
+
+    // --- Pose offsets (lean / crouch / slump) --------------------------------
+    let upperDy = 0;
+    let headDx = 0;
+    let headExtraDy = 0;
+    let lean = 0;
+    if (windupSlam) upperDy = 4 + Math.round(pulse * 2);
+    else if (recoverSlam) upperDy = Math.round(clamp01(boss.stateTimer / 0.35) * 4);
+    else if (stunned) {
+      upperDy = 5;
+      headDx = fx * 4;
+      headExtraDy = 2;
+    } else if (staggered) {
+      upperDy = 3;
+      headDx = fx * 2;
+      headExtraDy = 1;
+    }
+    if (windupCharge) {
+      lean = fx * 2;
+      headDx += fx;
+    } else if (charging) {
+      lean = fx * 3;
+      headDx += fx;
+    }
+    const bx = ex + lean;
+    const uy = upperDy;
+    const headX = bx + fx * 4 + headDx;
+    const headY = ey - 22 + uy + headExtraDy;
+
+    // --- Hip block + heavy feet (stay planted) --------------------------------
+    const fy0 = slamJump ? -(3 + Math.round(Math.min(6, airH * 0.05))) : 0;
+    fill(g, palette.ink, bx - 26, ey + 8 + fy0, 52, 9);
+    fill(g, COLORS.bossIronDark, bx - 24, ey + 9 + fy0, 48, 7);
+    fill(g, palette.ink, bx - 18, ey + 11 + fy0, 7, 2);
+    fill(g, palette.ink, bx + 11, ey + 11 + fy0, 7, 2);
+    if (phase2) {
+      fill(g, COLORS.bossEmber, bx - 16, ey + 11 + fy0, 3, 2, 0.55 + 0.4 * pulse);
+      fill(g, COLORS.bossEmber, bx + 13, ey + 11 + fy0, 3, 2, 0.55 + 0.4 * pulse);
+    } else {
+      fill(g, palette.amberDim, bx - 15, ey + 12 + fy0, 1, 1, 0.7);
+      fill(g, palette.amberDim, bx + 14, ey + 12 + fy0, 1, 1, 0.7);
+    }
+    for (const side of [-1, 1] as const) {
+      const fx0 = side === -1 ? bx - 30 : bx + 11;
+      fill(g, palette.ink, fx0, ey + 13 + fy0, 19, 13);
+      fill(g, COLORS.bossIron, fx0 + 2, ey + 15 + fy0, 15, 9);
+      fill(g, COLORS.bossIronLight, fx0 + 2, ey + 15 + fy0, 15, 1, 0.85);
+      fill(g, palette.rustDark, fx0 + 2, ey + 22 + fy0, 15, 2);
+      fill(g, palette.rust, fx0 + 4, ey + 17 + fy0, 2, 2);
+      fill(g, palette.rust, fx0 + 12, ey + 17 + fy0, 2, 2);
+      fill(g, palette.ink, fx0 + 8, ey + 18 + fy0, 2, 6, 0.55);
+    }
+
+    // --- Torso + chest plate ---------------------------------------------------
+    fill(g, palette.ink, bx - 26, ey - 15 + uy, 52, 27);
+    fill(g, COLORS.bossIron, bx - 24, ey - 14 + uy, 48, 24);
+    fill(g, COLORS.bossIronLight, bx - 24, ey - 14 + uy, 48, 2, 0.9);
+    fill(g, COLORS.bossIronDark, bx - 24, ey + 4 + uy, 48, 6);
+    fill(g, COLORS.bossIronDark, bx - 24, ey - 3 + uy, 48, 1, 0.7);
+    fill(g, palette.rust, bx - 22, ey - 12 + uy, 2, 2, 0.85);
+    fill(g, palette.rust, bx + 20, ey - 12 + uy, 2, 2, 0.85);
+    fill(g, palette.ink, bx - 18, ey - 10 + uy, 36, 19);
+    fill(g, COLORS.bossIronDark, bx - 17, ey - 9 + uy, 34, 17);
+    fill(g, COLORS.bossIron, bx - 15, ey - 9 + uy, 30, 2, 0.55);
+    fill(g, COLORS.bossIronLight, bx - 16, ey - 8 + uy, 2, 2, 0.9);
+    fill(g, COLORS.bossIronLight, bx + 14, ey - 8 + uy, 2, 2, 0.9);
+    fill(g, COLORS.bossIronLight, bx - 16, ey + 5 + uy, 2, 2, 0.9);
+    fill(g, COLORS.bossIronLight, bx + 14, ey + 5 + uy, 2, 2, 0.9);
+
+    // --- Rear arm (far side, darker) -------------------------------------------
+    fill(g, palette.ink, fwdX(bx, fx, -31, 7), ey - 7 + uy, 7, 10);
+    fill(g, COLORS.bossIron, fwdX(bx, fx, -30, 5), ey - 6 + uy, 5, 8);
+    fill(g, COLORS.bossIronDark, fwdX(bx, fx, -30, 5), ey + 1 + uy, 5, 1, 0.8);
+    fill(g, palette.ink, fwdX(bx, fx, -31, 11), ey + 2 + uy, 11, 9);
+    fill(g, COLORS.bossIronDark, fwdX(bx, fx, -30, 9), ey + 3 + uy, 9, 7);
+    fill(g, palette.rust, fwdX(bx, fx, -30, 9), ey + 3 + uy, 9, 2, 0.95);
+
+    // --- Front arm: piston upper arm + heavy hammer fist ------------------------
+    fill(g, palette.ink, fwdX(bx, fx, 22, 9), ey - 4 + uy, 9, 10);
+    fill(g, COLORS.bossIron, fwdX(bx, fx, 23, 7), ey - 3 + uy, 7, 8);
+    fill(g, COLORS.bossIronLight, fwdX(bx, fx, 23, 7), ey - 3 + uy, 7, 1, 0.8);
+    fill(g, palette.rust, fwdX(bx, fx, 23, 7), ey + 2 + uy, 7, 2, 0.9);
+    fill(g, palette.ink, fwdX(bx, fx, 15, 17), ey + 4 + uy, 17, 11);
+    fill(g, COLORS.bossIronDark, fwdX(bx, fx, 16, 15), ey + 5 + uy, 15, 9);
+    fill(g, COLORS.bossIron, fwdX(bx, fx, 16, 15), ey + 5 + uy, 15, 2, 0.85);
+    fill(g, palette.rustDark, fwdX(bx, fx, 16, 15), ey + 12 + uy, 15, 2);
+    fill(g, palette.rust, fwdX(bx, fx, 28, 3), ey + 7 + uy, 3, 5);
+    fill(g, palette.rust, fwdX(bx, fx, 18, 2), ey + 8 + uy, 2, 2, 0.9);
+    fill(g, palette.rust, fwdX(bx, fx, 22, 2), ey + 8 + uy, 2, 2, 0.9);
+
+    // --- Shoulder pauldrons ------------------------------------------------------
+    fill(g, palette.ink, fwdX(bx, fx, -31, 15), ey - 18 + uy, 15, 13);
+    fill(g, COLORS.bossIron, fwdX(bx, fx, -30, 13), ey - 17 + uy, 13, 11);
+    fill(g, COLORS.bossIronLight, fwdX(bx, fx, -30, 13), ey - 17 + uy, 13, 2, 0.9);
+    fill(g, palette.rustDark, fwdX(bx, fx, -30, 13), ey - 8 + uy, 13, 2);
+    fill(g, palette.rust, fwdX(bx, fx, -27, 2), ey - 13 + uy, 2, 2, 0.9);
+    fill(g, palette.ink, fwdX(bx, fx, 16, 16), ey - 18 + uy, 16, 13);
+    fill(g, COLORS.bossIron, fwdX(bx, fx, 17, 14), ey - 17 + uy, 14, 11);
+    fill(g, COLORS.bossIronLight, fwdX(bx, fx, 17, 14), ey - 17 + uy, 14, 2, 0.9);
+    fill(g, palette.rustDark, fwdX(bx, fx, 17, 14), ey - 8 + uy, 14, 2);
+    fill(g, palette.rust, fwdX(bx, fx, 19, 2), ey - 13 + uy, 2, 2, 0.9);
+    fill(g, palette.rust, fwdX(bx, fx, 27, 2), ey - 13 + uy, 2, 2, 0.9);
+
+    // --- Head, visor and horns ---------------------------------------------------
+    fill(g, palette.ink, headX - 11, headY, 22, 10);
+    fill(g, COLORS.bossIron, headX - 9, headY + 1, 18, 8);
+    fill(g, COLORS.bossIronLight, headX - 9, headY + 1, 18, 2, 0.9);
+    fill(g, palette.rustDark, headX - 9, headY + 7, 18, 2);
+    fill(g, palette.ink, fwdX(headX, fx, 0, 9), headY + 3, 9, 4);
+    const eyeCol = broken
+      ? COLORS.bossIronDark
+      : windupVolley || charging || windupCharge || windupSlam
+        ? coreHot
+        : coreMain;
+    fill(g, broken ? COLORS.bossIronDark : coreMain, fwdX(headX, fx, 1, 7), headY + 4, 7, 2, broken ? 0.7 : 1);
+    if (!broken) {
+      fill(g, eyeCol, fwdX(headX, fx, 5, 3), headY + 4, 3, 2, 0.95);
+      fill(g, 0xffffff, fwdX(headX, fx, 6, 1), headY + 4, 1, 1, 0.9);
+    } else if (Math.sin(t * 26) > 0.4) {
+      fill(g, palette.cyan, fwdX(headX, fx, 5, 2), headY + 4, 2, 1, 0.8);
+    }
+    fill(g, broken ? COLORS.bossIronDark : coreMain, fwdX(headX, fx, -7, 2), headY + 4, 2, 2, broken ? 0.5 : 0.8);
+    // Rear horn (sweeps back) and front horn (hooks forward).
+    fill(g, palette.ink, fwdX(headX, fx, -13, 6), headY - 2, 6, 4);
+    fill(g, palette.rust, fwdX(headX, fx, -12, 4), headY - 2, 4, 2);
+    fill(g, palette.ink, fwdX(headX, fx, -11, 4), headY - 4, 4, 2);
+    fill(g, COLORS.bossIronLight, fwdX(headX, fx, -10, 2), headY - 4, 2, 1);
+    fill(g, palette.ink, fwdX(headX, fx, 8, 7), headY - 2, 7, 4);
+    fill(g, palette.rust, fwdX(headX, fx, 9, 5), headY - 2, 5, 2);
+    fill(g, palette.ink, fwdX(headX, fx, 10, 5), headY - 3, 5, 2);
+    fill(g, COLORS.bossIronLight, fwdX(headX, fx, 11, 3), headY - 3, 3, 1);
+
+    // --- Moss overgrowth + hanging vines -----------------------------------------
+    fill(g, palette.moss, fwdX(bx, fx, -28, 9), ey - 19 + uy, 9, 2);
+    fill(g, palette.mossLight, fwdX(bx, fx, -26, 5), ey - 19 + uy, 5, 1);
+    fill(g, palette.leaf, fwdX(bx, fx, -24, 2), ey - 19 + uy, 2, 1, 0.95);
+    fill(g, palette.moss, fwdX(bx, fx, 19, 9), ey - 19 + uy, 9, 2);
+    fill(g, palette.mossLight, fwdX(bx, fx, 21, 5), ey - 19 + uy, 5, 1);
+    fill(g, palette.leaf, fwdX(bx, fx, 25, 2), ey - 19 + uy, 2, 1, 0.95);
+    fill(g, palette.moss, bx - 24, ey - 14 + uy, 9, 2, 0.95);
+    fill(g, palette.mossLight, bx - 22, ey - 14 + uy, 5, 1, 0.95);
+    fill(g, palette.mossDark, bx + 14, ey + 1 + uy, 8, 5);
+    fill(g, palette.moss, bx + 15, ey + 2 + uy, 6, 3);
+    fill(g, palette.leaf, bx + 17, ey + 2 + uy, 2, 1, 0.9);
+    fill(g, palette.moss, headX - 8, headY, 6, 2);
+    fill(g, palette.mossLight, headX - 6, headY, 3, 1);
+    for (let i = 0; i < BOSS_VINE_X.length; i += 1) {
+      const vx = BOSS_VINE_X[i]!;
+      const len = BOSS_VINE_LEN[i]!;
+      const sway = Math.round(Math.sin(t * 1.8 + i * 1.3) * 1.2);
+      for (let j = 0; j < len; j += 1) {
+        const sx = bx + vx + (j > len - 3 ? (j > len - 1 ? sway * 2 : sway) : 0);
+        const col = j % 3 === 2 ? palette.leaf : j % 2 === 0 ? palette.mossLight : palette.moss;
+        fill(g, col, sx, ey - 13 + uy + j, 2, 1, j > len - 2 ? 0.8 : 0.95);
+      }
+      fill(g, palette.leaf, bx + vx + (i % 2 === 0 ? -2 : 2) + sway, ey - 10 + uy + (i % 3), 1, 1, 0.9);
+    }
+
+    // --- Glowing core (cracked / dim while guard-broken) --------------------------
+    const coreCX = bx + fx * 3;
+    const coreCY = ey - 3 + uy;
+    const coreFlicker = broken && Math.sin(t * 34) > 0.2;
+    const haloBoost = windupVolley
+      ? 0.3 + 0.25 * fastPulse
+      : charging
+        ? 0.42
+        : shielding
+          ? 0.32
+          : phase2
+            ? 0.18 + 0.08 * pulse
+            : 0.1 + 0.06 * pulse;
+    if (!broken || coreFlicker) {
+      fill(g, coreGlow, coreCX - 12, coreCY - 12, 24, 24, haloBoost * 0.55);
+      fill(g, coreGlow, coreCX - 8, coreCY - 8, 16, 16, haloBoost * 0.7);
+    }
+    fill(g, palette.ink, coreCX - 7, coreCY - 5, 14, 10);
+    fill(g, palette.ink, coreCX - 5, coreCY - 7, 10, 14);
+    fill(g, COLORS.bossIronLight, coreCX - 5, coreCY - 4, 10, 8);
+    fill(g, COLORS.bossIronLight, coreCX - 4, coreCY - 5, 8, 10);
+    if (broken) {
+      fill(g, COLORS.bossIronDark, coreCX - 4, coreCY - 3, 8, 6);
+      fill(g, COLORS.bossIronDark, coreCX - 3, coreCY - 4, 6, 8);
+      fill(g, palette.ink, coreCX - 3, coreCY - 3, 2, 1);
+      fill(g, palette.ink, coreCX - 1, coreCY - 2, 1, 3);
+      fill(g, palette.ink, coreCX, coreCY + 1, 2, 1);
+      fill(g, palette.ink, coreCX + 2, coreCY - 2, 1, 2);
+      if (coreFlicker) {
+        fill(g, palette.cyan, coreCX - 2, coreCY - 2, 2, 2, 0.85);
+        fill(g, 0xffffff, coreCX - 2, coreCY - 2, 1, 1, 0.9);
+      }
+    } else {
+      const bright = windupVolley ? fastPulse > 0.45 : charging || shielding;
+      fill(g, coreMain, coreCX - 4, coreCY - 3, 8, 6);
+      fill(g, coreMain, coreCX - 3, coreCY - 4, 6, 8);
+      fill(g, bright ? coreHot : coreMain, coreCX - 3, coreCY - 2, 6, 4);
+      fill(g, bright ? coreHot : coreMain, coreCX - 2, coreCY - 3, 4, 6);
+      fill(g, bright ? 0xffffff : coreHot, coreCX - 2, coreCY - 2, 4, 4);
+      fill(g, 0xffffff, coreCX - 1, coreCY - 2, 2, 1, 0.95);
+    }
+
+    // Volley windup: pulsing charge ring around the core + muzzle glow.
+    if (windupVolley) {
+      const r = 13 + Math.round(fastPulse * 4);
+      const ringCol = fastPulse > 0.5 ? 0xffffff : coreGlow;
+      for (let i = 0; i < 8; i += 1) {
+        const ang = (i / 8) * Math.PI * 2 + t * 3;
+        const rx = Math.round(coreCX + Math.cos(ang) * r);
+        const ry = Math.round(coreCY + Math.sin(ang) * r * 0.9);
+        fill(g, ringCol, rx - 1, ry - 1, 3, 2, 0.6 + 0.35 * fastPulse);
+      }
+      fill(g, coreHot, ex - 2, ey - 9 + uy, 4, 2, 0.7 + 0.3 * fastPulse);
+      fill(g, 0xffffff, ex - 1, ey - 9 + uy, 2, 2, 0.85);
+    }
+    if (windupCharge) {
+      fill(g, 0xffffff, bx - 24, ey - 14 + uy, 48, 24, 0.05 + 0.09 * fastPulse);
+      fill(g, COLORS.enemyAccent, coreCX - 9, coreCY - 9, 18, 18, 0.12 + 0.2 * fastPulse);
+      fill(g, COLORS.enemyAccent, fwdX(bx, fx, 30, 4), ey - 6 + uy, 4, 10, 0.35 + 0.45 * fastPulse);
+    }
+    if (charging) {
+      // Angry bright core + motion streaks trailing behind.
+      fill(g, coreGlow, coreCX - 10, coreCY - 10, 20, 20, 0.22 + 0.15 * fastPulse);
+      fill(g, 0xffffff, bx - 24, ey - 14 + uy, 48, 24, 0.08);
+      for (let i = 0; i < 5; i += 1) {
+        const len = 14 + ((i * 7) % 12);
+        const sy = ey - 16 + i * 9;
+        const back = 36 + i * 2;
+        fill(g, i % 2 === 0 ? coreHot : coreGlow, fwdX(bx, fx, -back - len, len), sy, len, 2, 0.45 + 0.2 * fastPulse);
+        fill(g, 0xffffff, fwdX(bx, fx, -back - 2, 3), sy, 3, 2, 0.75);
+      }
+    }
+
+    // Hurt flash overlay (white blocks over the main body plates).
+    if (boss.hurtFlash > 0) {
+      fill(g, 0xffffff, bx - 24, ey - 14 + uy, 48, 24, 0.72);
+      fill(g, 0xffffff, bx - 25, ey + 15 + fy0, 50, 9, 0.6);
+      fill(g, 0xffffff, headX - 9, headY + 1, 18, 8, 0.78);
+      fill(g, 0xffffff, fwdX(bx, fx, 17, 14), ey - 17 + uy, 14, 11, 0.68);
+      fill(g, 0xffffff, fwdX(bx, fx, -30, 13), ey - 17 + uy, 13, 11, 0.6);
+      fill(g, 0xffffff, fwdX(bx, fx, 16, 15), ey + 5 + uy, 15, 9, 0.68);
+    }
+
+    // Slam windup glow under the feet.
+    if (windupSlam) {
+      fill(g, coreGlow, ex - 26, fy - 3, 52, 2, 0.35 + 0.4 * fastPulse);
+      for (let i = 0; i < 4; i += 1) {
+        fill(g, coreHot, ex - 21 + i * 14, fy - 4 - Math.round(fastPulse * 2), 2, 2, 0.5 + 0.4 * fastPulse);
+      }
+    }
+    // Falling trail during slamJump descent.
+    if (slamJump && boss.vy > 0) {
+      for (let i = 0; i < 4; i += 1) {
+        fill(g, coreGlow, ex - 22 + i * 12, ey - 30 - (i % 2) * 4, 3, 6, 0.35);
+        fill(g, coreHot, ex - 20 + i * 12, ey - 36, 2, 4, 0.3);
+      }
+    }
+    // Landing recovery: dust puffs + floor cracks.
+    if (recoverSlam) {
+      const k = clamp01(boss.stateTimer / 0.5);
+      for (let i = 0; i < 6; i += 1) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const tier = Math.floor(i / 2);
+        const dist = 30 + tier * 10;
+        const puffY = fy - 4 - tier * 3;
+        fill(g, palette.paperDim, ex + side * dist - 3, puffY, 6 - tier, 3, 0.55 * k);
+        fill(g, palette.paperMuted, ex + side * (dist + 4) - 2, puffY - 2, 4, 2, 0.4 * k);
+      }
+      fill(g, palette.ink, ex - 16, fy - 1, 4, 2, 0.6 * k);
+      fill(g, palette.ink, ex - 10, fy, 3, 2, 0.6 * k);
+      fill(g, palette.ink, ex + 7, fy, 3, 2, 0.6 * k);
+      fill(g, palette.ink, ex + 12, fy - 1, 4, 2, 0.6 * k);
+    }
+
+    // Guard-broken / wall-stun: cyan tint, cracks, orbiting sparks + head stars.
+    if (stunned || staggered) {
+      fill(g, palette.cyan, bx - 25, ey - 15 + uy, 50, 27, 0.1 + 0.06 * Math.sin(t * 18));
+      fill(g, palette.ink, bx - 20, ey - 11 + uy, 1, 4, 0.9);
+      fill(g, palette.ink, bx - 19, ey - 7 + uy, 3, 1, 0.9);
+      fill(g, palette.ink, bx + 17, ey - 6 + uy, 1, 5, 0.9);
+      fill(g, palette.ink, bx + 15, ey - 1 + uy, 2, 1, 0.9);
+      fill(g, palette.ink, coreCX + 9, coreCY + 2, 3, 1, 0.9);
+      const orbits = stunned ? 6 : 4;
+      for (let i = 0; i < orbits; i += 1) {
+        const ang = t * (stunned ? 7 : 5) + i * ((Math.PI * 2) / orbits);
+        const ox = Math.round(ex + Math.cos(ang) * 38);
+        const oy = Math.round(ey - 10 + Math.sin(ang) * 16);
+        const col = i % 2 === 0 ? palette.cyan : i % 3 === 0 ? palette.amber : 0xffffff;
+        fill(g, col, ox - 1, oy - 1, 3, 2, 0.9);
+      }
+      if (stunned) {
+        for (let i = 0; i < 3; i += 1) {
+          const ang = t * 6 + i * 2.1;
+          fill(
+            g,
+            i === 0 ? palette.amber : palette.cyan,
+            Math.round(headX + Math.cos(ang) * 12),
+            Math.round(headY - 8 + Math.sin(ang) * 3),
+            2,
+            2,
+            0.9,
+          );
+        }
+      }
+    }
+
+    // Phase 2: rising embers around the overheating machine.
+    if (phase2) {
+      for (let i = 0; i < 6; i += 1) {
+        const phase = (t * 0.8 + i * 0.19) % 1;
+        const ex2 = ex - 24 + i * 9 + Math.round(Math.sin(t * 3 + i) * 3);
+        const ey2 = ey - 6 - phase * 26;
+        fill(g, i % 2 === 0 ? COLORS.bossEmber : palette.amber, ex2, Math.round(ey2), 2, 2, (1 - phase) * 0.75);
+      }
+    }
+
+    // Invulnerability shield shimmer (intro / phase shift).
+    if (shielding) {
+      const blink = 0.45 + 0.35 * Math.sin(t * 14);
+      fill(g, palette.cyan, bx - 30, ey - 24, 60, 46, 0.06 + 0.04 * pulse);
+      const sx0 = bx - 33;
+      const sx1 = bx + 32;
+      const sy0 = ey - 27;
+      const sy1 = ey + 24;
+      for (let x = sx0; x <= sx1; x += 4) {
+        const a = blink * (0.5 + 0.5 * Math.abs(Math.sin(x * 0.35 + t * 3)));
+        fill(g, COLORS.paleCyan, x, sy0, 2, 1, a);
+        fill(g, palette.cyan, x, sy1, 2, 1, a);
+      }
+      for (let y = sy0; y <= sy1; y += 4) {
+        const a = blink * (0.5 + 0.5 * Math.abs(Math.cos(y * 0.35 + t * 3)));
+        fill(g, COLORS.paleCyan, sx0, y, 1, 2, a);
+        fill(g, palette.cyan, sx1, y, 1, 2, a);
+      }
+    }
+  }
+
+  private drawBossDead(g: Phaser.GameObjects.Graphics, boss: Readonly<BossEntity>, ex: number, ey: number): void {
+    const t = this.clockSeconds;
+    const fx = boss.facing;
+    const fy = Math.round(boss.floorY);
+    const k = clamp01(1 - boss.stateTimer / BOSS_DEATH_TIME); // 0 at death -> 1 when timer expires
+    const dying = boss.stateTimer > 0;
+    const collapse = dying ? k : 1;
+    const uy = Math.round(collapse * 12);
+    const headDx = fx * (4 + Math.round(collapse * 7));
+    const headExtraDy = Math.round(collapse * 5);
+    const bx = ex;
+    const headX = bx + fx * 4 + headDx;
+    const headY = ey - 22 + uy + headExtraDy;
+    const phase2 = boss.phase === 2;
+    const coreGlow = phase2 ? COLORS.bossEmber : palette.amber;
+
+    // Ground shadow + scorch mark.
+    fill(g, palette.ink, ex - 34, fy - 2, 68, 4, 0.5);
+    fill(g, palette.ink, ex - 26, fy, 52, 2, 0.35);
+
+    // Feet / hip (stay planted).
+    fill(g, palette.ink, bx - 26, ey + 8, 52, 9);
+    fill(g, COLORS.bossIronDark, bx - 24, ey + 9, 48, 7);
+    for (const side of [-1, 1] as const) {
+      const fx0 = side === -1 ? bx - 30 : bx + 11;
+      fill(g, palette.ink, fx0, ey + 13, 19, 13);
+      fill(g, COLORS.bossIron, fx0 + 2, ey + 15, 15, 9);
+      fill(g, COLORS.bossIronLight, fx0 + 2, ey + 15, 15, 1, 0.8);
+      fill(g, palette.rustDark, fx0 + 2, ey + 22, 15, 2);
+    }
+    // Collapsed torso + chest plate.
+    fill(g, palette.ink, bx - 26, ey - 15 + uy, 52, 27);
+    fill(g, COLORS.bossIron, bx - 24, ey - 14 + uy, 48, 24);
+    fill(g, COLORS.bossIronLight, bx - 24, ey - 14 + uy, 48, 2, 0.75);
+    fill(g, COLORS.bossIronDark, bx - 24, ey + 4 + uy, 48, 6);
+    fill(g, palette.ink, bx - 18, ey - 10 + uy, 36, 19);
+    fill(g, COLORS.bossIronDark, bx - 17, ey - 9 + uy, 34, 17);
+    // Limp arms.
+    fill(g, palette.ink, fwdX(bx, fx, -31, 7), ey - 7 + uy + 3, 7, 10);
+    fill(g, COLORS.bossIron, fwdX(bx, fx, -30, 5), ey - 6 + uy + 3, 5, 8);
+    fill(g, palette.ink, fwdX(bx, fx, 15, 17), ey + 4 + uy + 2, 17, 11);
+    fill(g, COLORS.bossIronDark, fwdX(bx, fx, 16, 15), ey + 5 + uy + 2, 15, 9);
+    fill(g, palette.rustDark, fwdX(bx, fx, 16, 15), ey + 12 + uy + 2, 15, 2);
+    // Pauldrons.
+    fill(g, palette.ink, fwdX(bx, fx, -31, 15), ey - 18 + uy, 15, 13);
+    fill(g, COLORS.bossIron, fwdX(bx, fx, -30, 13), ey - 17 + uy, 13, 11);
+    fill(g, palette.rustDark, fwdX(bx, fx, -30, 13), ey - 8 + uy, 13, 2);
+    fill(g, palette.ink, fwdX(bx, fx, 16, 16), ey - 18 + uy, 16, 13);
+    fill(g, COLORS.bossIron, fwdX(bx, fx, 17, 14), ey - 17 + uy, 14, 11);
+    fill(g, COLORS.bossIronLight, fwdX(bx, fx, 17, 14), ey - 17 + uy, 14, 2, 0.7);
+    fill(g, palette.rustDark, fwdX(bx, fx, 17, 14), ey - 8 + uy, 14, 2);
+    // Fallen head with a dead visor.
+    fill(g, palette.ink, headX - 11, headY, 22, 10);
+    fill(g, COLORS.bossIron, headX - 9, headY + 1, 18, 8);
+    fill(g, COLORS.bossIronLight, headX - 9, headY + 1, 18, 2, 0.7);
+    fill(g, palette.rustDark, headX - 9, headY + 7, 18, 2);
+    fill(g, palette.ink, fwdX(headX, fx, 0, 9), headY + 3, 9, 4);
+    fill(g, COLORS.bossIronDark, fwdX(headX, fx, 1, 7), headY + 4, 7, 2);
+    // Horns.
+    fill(g, palette.ink, fwdX(headX, fx, -13, 6), headY - 2, 6, 4);
+    fill(g, palette.rust, fwdX(headX, fx, -12, 4), headY - 2, 4, 2, 0.8);
+    fill(g, palette.ink, fwdX(headX, fx, 8, 7), headY - 2, 7, 4);
+    fill(g, palette.rust, fwdX(headX, fx, 9, 5), headY - 2, 5, 2, 0.8);
+    // Moss clinging to the wreck.
+    fill(g, palette.moss, fwdX(bx, fx, 19, 9), ey - 19 + uy, 9, 2, 0.9);
+    fill(g, palette.moss, bx - 24, ey - 14 + uy, 9, 2, 0.85);
+    fill(g, palette.mossDark, bx + 14, ey + 1 + uy, 8, 5, 0.9);
+    fill(g, palette.moss, bx + 15, ey + 2 + uy, 6, 3, 0.8);
+    for (let i = 0; i < BOSS_VINE_X.length; i += 1) {
+      const vx = BOSS_VINE_X[i]!;
+      const len = BOSS_VINE_LEN[i]!;
+      fill(g, palette.mossDark, bx + vx, ey - 13 + uy, 2, len, 0.8);
+      fill(g, palette.moss, bx + vx, ey - 13 + uy, 1, len, 0.8);
+    }
+    // Dead, cracked core.
+    const coreCX = bx + fx * 3;
+    const coreCY = ey - 3 + uy;
+    fill(g, palette.ink, coreCX - 7, coreCY - 5, 14, 10);
+    fill(g, palette.ink, coreCX - 5, coreCY - 7, 10, 14);
+    fill(g, COLORS.bossIronDark, coreCX - 5, coreCY - 4, 10, 8, 0.9);
+    fill(g, COLORS.bossIronDark, coreCX - 4, coreCY - 5, 8, 10, 0.9);
+    fill(g, palette.ink, coreCX - 3, coreCY - 3, 2, 1);
+    fill(g, palette.ink, coreCX - 1, coreCY - 2, 1, 3);
+    fill(g, palette.ink, coreCX, coreCY + 1, 2, 1);
+    fill(g, palette.ink, coreCX + 2, coreCY - 2, 1, 2);
+
+    if (dying) {
+      // Rapid white/ember flicker over the collapsing machine.
+      const flicker = Math.sin(k * 52 + boss.age * 3) > 0;
+      const flicker2 = Math.sin(k * 37 + 1.3) > 0.3;
+      if (flicker) {
+        fill(g, 0xffffff, bx - 24, ey - 14 + uy, 48, 24, 0.5 * (1 - k));
+        fill(g, 0xffffff, headX - 9, headY + 1, 18, 8, 0.55 * (1 - k));
+        fill(g, 0xffffff, fwdX(bx, fx, 17, 14), ey - 17 + uy, 14, 11, 0.45 * (1 - k));
+      } else if (flicker2) {
+        fill(g, COLORS.bossEmber, bx - 24, ey - 14 + uy, 48, 24, 0.4 * (1 - k));
+        fill(g, palette.amber, headX - 9, headY + 1, 18, 8, 0.4 * (1 - k));
+      }
+      // Expanding white-hot detonation around the core.
+      const burstA = clamp01((k - 0.05) / 0.2) * (1 - clamp01((k - 0.35) / 0.3));
+      if (burstA > 0.01) {
+        const r = Math.round(6 + k * 26);
+        fill(g, 0xffffff, ex - r, ey - 8 - r, r * 2, r * 2, burstA * 0.55);
+        fill(g, coreGlow, ex - r - 4, ey - 8 - r - 2, r * 2 + 8, r * 2 + 4, burstA * 0.25);
+      }
+      // Explosion wisps flying outward (deterministic angles).
+      const e = 1 - k;
+      for (let i = 0; i < 16; i += 1) {
+        const ang = i * 2.399 + 0.4;
+        const speed = 34 + (i % 5) * 16;
+        const dist = e * speed * 1.6;
+        const px2 = Math.round(ex + Math.cos(ang) * dist);
+        const py2 = Math.round(ey - 6 + Math.sin(ang) * dist * 0.8 - e * 6);
+        const size = i % 4 === 0 ? 3 : i % 3 === 0 ? 2 : 1;
+        const col =
+          i % 4 === 0 ? 0xffffff : i % 4 === 1 ? COLORS.bossEmber : i % 4 === 2 ? palette.amber : COLORS.paleAmber;
+        fill(g, col, px2, py2, size, size, Math.max(0, 0.95 - k * 0.9));
+      }
+      // Rising smoke.
+      for (let i = 0; i < 5; i += 1) {
+        const rise = e * (18 + i * 5);
+        fill(g, palette.paperMuted, ex - 20 + i * 10, Math.round(ey - 16 - rise), 5, 4, (1 - k) * 0.5);
+        fill(g, palette.paperDim, ex - 18 + i * 10, Math.round(ey - 18 - rise), 3, 2, (1 - k) * 0.35);
+      }
+    } else {
+      // Permanent wreck husk: dimmed, cracked, one smoldering ember.
+      fill(g, palette.ink, bx - 31, ey - 8, 63, 36, 0.32);
+      if (Math.sin(t * 3) > 0.3) {
+        fill(g, COLORS.bossEmber, coreCX - 1, coreCY, 2, 1, 0.6);
+        fill(g, palette.paperMuted, ex - 4, Math.round(fy - 8 - ((t * 5) % 10)), 2, 2, 0.3);
+      } else {
+        fill(g, palette.amberDim, coreCX - 1, coreCY, 1, 1, 0.5);
+      }
+    }
+  }
+
   // --- Projectiles --------------------------------------------------------------
 
   private drawProjectiles(
@@ -1184,6 +2009,10 @@ export class StageRenderer {
   ): void {
     const t = this.clockSeconds;
     for (const p of projectiles) {
+      if (p.kind === 'shockwave') {
+        this.drawShockwave(g, p, t);
+        continue;
+      }
       const x = Math.round(p.x);
       const y = Math.round(p.y);
       const speed = Math.hypot(p.vx, p.vy);
@@ -1220,6 +2049,41 @@ export class StageRenderer {
       fill(g, COLORS.paleAmber, x - 1, y - 1, 2, 2);
       fill(g, 0xffffff, x - 1 + Math.round(ux), y - 1 + Math.round(uy), 1, 1, 0.9);
     }
+  }
+
+  /** Low jagged ground wave for the boss slam shockwave (amber -> rust, bright crest). */
+  private drawShockwave(
+    g: Phaser.GameObjects.Graphics,
+    p: Readonly<ProjectileSnapshot>,
+    t: number,
+  ): void {
+    const x = Math.round(p.x);
+    const y = Math.round(p.y);
+    const dir: 1 | -1 = p.vx >= 0 ? 1 : -1;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 24 + p.id);
+    const lift = pulse > 0.6 ? 1 : 0;
+
+    // Soft ember glow + ground ink base.
+    fill(g, COLORS.bossEmber, x - 10, y - 5, 20, 10, 0.08 + 0.06 * pulse);
+    fill(g, palette.ink, x - 8, y + 3, 16, 2, 0.85);
+    // Trailing dust pixel behind the wave.
+    fill(g, palette.paperMuted, fwdX(x, dir, -13, 3), y + 3, 3, 1, 0.45);
+
+    // Tail -> body gradient (rust to amber) with a curling bright crest.
+    fill(g, palette.rustDark, fwdX(x, dir, -11, 4), y, 4, 3, 0.95);
+    fill(g, palette.rustDark, fwdX(x, dir, -8, 15), y + 1, 15, 3);
+    fill(g, palette.rust, fwdX(x, dir, -6, 13), y, 13, 3);
+    fill(g, palette.amberDim, fwdX(x, dir, -4, 10), y - 2, 10, 3);
+    fill(g, palette.amber, fwdX(x, dir, -2, 8), y - 4, 8, 3);
+    fill(g, palette.amber, fwdX(x, dir, 0, 6), y - 6, 6, 2);
+    fill(g, COLORS.paleAmber, fwdX(x, dir, 1, 4), y - 7 - lift, 4, 2);
+    fill(g, 0xffffff, fwdX(x, dir, 2, 2), y - 8 - lift, 2, 1, 0.95);
+
+    // Foam pixels flicking off the crest + inner dark curl.
+    fill(g, COLORS.paleAmber, fwdX(x, dir, 4, 2), y - 5 + lift, 2, 1, 0.85 - 0.3 * pulse);
+    fill(g, palette.amber, fwdX(x, dir, -1, 2), y - 9 - lift, 2, 1, 0.7);
+    fill(g, palette.rustDark, fwdX(x, dir, -3, 3), y - 1, 3, 2, 0.85);
+    fill(g, palette.amberDim, fwdX(x, dir, -6, 2), y - 2, 2, 2, 0.6);
   }
 
   // --- Player -------------------------------------------------------------------
@@ -1658,8 +2522,9 @@ export class StageRenderer {
     const ts = grid.tileSize;
     const width = grid.widthPx;
     const height = grid.heightPx;
+    const theme = this.theme;
 
-    g.fillStyle(COLORS.background, 1);
+    g.fillStyle(theme.background, 1);
     g.fillRect(0, 0, width, height);
 
     // Large checkerboard gives a sense of speed without visual noise.
@@ -1667,16 +2532,16 @@ export class StageRenderer {
     for (let cx = 0; cx < width; cx += cell) {
       for (let cy = 0; cy < height; cy += cell) {
         const even = ((cx / cell) | 0) % 2 === ((cy / cell) | 0) % 2;
-        g.fillStyle(even ? COLORS.checkerA : COLORS.checkerB, 1);
+        g.fillStyle(even ? theme.checkerA : theme.checkerB, 1);
         g.fillRect(cx + 1, cy + 1, cell - 1, cell - 1);
       }
     }
-    g.fillStyle(COLORS.gridLine, 1);
+    g.fillStyle(theme.gridLine, 1);
     for (let x = 0; x <= width; x += cell) g.fillRect(x, 0, 1, height);
     for (let y = 0; y <= height; y += cell) g.fillRect(0, y, width, 1);
 
     // World frame.
-    g.fillStyle(COLORS.border, 1);
+    g.fillStyle(theme.border, 1);
     g.fillRect(0, 0, width, 2);
     g.fillRect(0, height - 2, width, 2);
     g.fillRect(0, 0, 2, height);
@@ -1696,38 +2561,39 @@ export class StageRenderer {
   private drawSolidTile(g: Phaser.GameObjects.Graphics, grid: TileGrid, tx: number, ty: number, ts: number): void {
     const x = tx * ts;
     const y = ty * ts;
+    const theme = this.theme;
 
-    g.fillStyle(COLORS.tileBody, 1);
+    g.fillStyle(theme.tileBody, 1);
     g.fillRect(x, y, ts, ts);
 
     const upSolid = isSolidKind(grid.tileAt(tx, ty - 1));
     const leftSolid = isSolidKind(grid.tileAt(tx - 1, ty));
 
     if (!upSolid) {
-      g.fillStyle(COLORS.tileEdgeLight, 1);
+      g.fillStyle(theme.tileEdgeLight, 1);
       g.fillRect(x, y, ts, 1);
-      g.fillStyle(COLORS.tileEdge, 1);
+      g.fillStyle(theme.tileEdge, 1);
       g.fillRect(x, y + 1, ts, 2);
     } else {
-      g.fillStyle(COLORS.tileShade, 1);
+      g.fillStyle(theme.tileShade, 1);
       g.fillRect(x, y, ts, 1);
-      g.fillStyle(COLORS.tileRivet, 1);
+      g.fillStyle(theme.tileRivet, 1);
       g.fillRect(x + 3, y + 3, 1, 1);
       g.fillRect(x + ts - 4, y + 3, 1, 1);
     }
 
     if (!leftSolid) {
-      g.fillStyle(COLORS.tileSide, 1);
+      g.fillStyle(theme.tileSide, 1);
       g.fillRect(x, y, 1, ts);
     }
 
     // Panel inset to read as constructed grey-box blocks.
-    g.fillStyle(COLORS.tileInset, 1);
+    g.fillStyle(theme.tileInset, 1);
     g.fillRect(x + 3, y + 5, ts - 7, ts - 9);
-    g.fillStyle(COLORS.tileInsetHi, 1);
+    g.fillStyle(theme.tileInsetHi, 1);
     g.fillRect(x + 3, y + 5, ts - 7, 1);
 
-    g.fillStyle(COLORS.tileShade, 1);
+    g.fillStyle(theme.tileShade, 1);
     g.fillRect(x + ts - 1, y + 1, 1, ts - 1);
     g.fillRect(x + 1, y + ts - 1, ts - 1, 1);
   }

@@ -77,7 +77,7 @@ export type PlayerState =
 
 export interface ProjectileSnapshot {
   id: number;
-  kind: 'spore';
+  kind: 'spore' | 'shockwave';
   x: number;
   y: number;
   vx: number;
@@ -101,8 +101,9 @@ export type SimEvent =
       type: 'hit';
       x: number;
       y: number;
+      /** Enemy id, or 0 when the boss was hit. */
       enemyId: number;
-      enemyType: EnemyType;
+      enemyType: EnemyType | 'boss';
       /** Total damage dealt (0 when blocked by armor). */
       damage: number;
       /** Momentum bonus portion of the damage (0 for normal attacks). */
@@ -115,6 +116,8 @@ export type SimEvent =
       dirX: 1 | -1;
     }
   | { type: 'enemyDied'; enemyId: number; enemyType: EnemyType; x: number; y: number }
+  | { type: 'bossImpact'; kind: 'chargeWall' | 'slamLand'; x: number; y: number }
+  | { type: 'bossDefeated'; x: number; y: number }
   | { type: 'playerHurt'; damage: number; hp: number; source: 'melee' | 'contact' | 'projectile' }
   | { type: 'playerDied' }
   | { type: 'projectileBurst'; x: number; y: number; hitPlayer: boolean };

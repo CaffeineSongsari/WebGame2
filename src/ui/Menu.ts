@@ -52,7 +52,8 @@ export class Menu {
       width: options.width,
       rowHeight: options.rowHeight ?? 20,
     };
-    this.container = scene.add.container(this.options.x, this.options.y);
+    // Menus are screen-space UI: never scroll with the stage camera.
+    this.container = scene.add.container(this.options.x, this.options.y).setScrollFactor(0);
     this.highlight = scene.add
       .rectangle(this.options.width / 2, 0, this.options.width, this.options.rowHeight - 4, palette.mossDark, 0.55)
       .setOrigin(0.5, 0.5)
@@ -100,6 +101,16 @@ export class Menu {
     this.index = 0;
     this.ensureEnabled(1);
     this.refresh();
+  }
+
+  /** Show or hide the whole menu (container + rows). */
+  setVisible(visible: boolean): void {
+    this.container.setVisible(visible);
+  }
+
+  /** Set the render depth of the menu container (e.g. above overlay panels). */
+  setDepth(depth: number): void {
+    this.container.setDepth(depth);
   }
 
   /** Move the selection to the first enabled row with the given id. */

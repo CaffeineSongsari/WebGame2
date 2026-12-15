@@ -1,13 +1,16 @@
 import Phaser from 'phaser';
 import './style.css';
 import { GAME_HEIGHT, GAME_SUBTITLE, GAME_TITLE, GAME_VERSION, GAME_WIDTH } from './config';
+import { AudioService } from './core/audio/AudioService';
 import { InputService } from './core/input/InputService';
 import { SaveService } from './core/save/SaveService';
 import { createBrowserStorage } from './core/save/storage';
 import { SERVICES_REGISTRY_KEY, type GameServices } from './core/services';
 import { CreditsScene } from './scenes/CreditsScene';
 import { SettingsScene } from './scenes/SettingsScene';
+import { SlotSelectScene } from './scenes/SlotSelectScene';
 import { StageScene } from './scenes/StageScene';
+import { StageSelectScene } from './scenes/StageSelectScene';
 import { TitleScene } from './scenes/TitleScene';
 
 function waitForDocumentReady(): Promise<void> {
@@ -55,7 +58,8 @@ async function boot(): Promise<void> {
   const { storage, persistent } = createBrowserStorage();
   const save = new SaveService(storage, { persistent });
   const input = new InputService(window);
-  const services: GameServices = { save, input, version: GAME_VERSION };
+  const audio = new AudioService({ settings: save.loadSettings() });
+  const services: GameServices = { save, input, audio, version: GAME_VERSION };
 
   const game = new Phaser.Game({
     type: Phaser.AUTO,
@@ -86,11 +90,34 @@ async function boot(): Promise<void> {
         gameInstance.registry.set(SERVICES_REGISTRY_KEY, services);
       },
     },
-    scene: [TitleScene, StageScene, SettingsScene, CreditsScene],
+    scene: [TitleScene, SlotSelectScene, StageSelectScene, StageScene, SettingsScene, CreditsScene],
   });
 
   input.attach();
-  game.events.on(Phaser.Core.Events.PRE_STEP, () => input.beginFrame());
+
+  // Audio: unlock/resume on the first real user gesture, then keep the ambient
+  // loop alive. Gamepad-only players get a fallback attempt from polled input.
+  const activateAudio = (): void => {
+    audio.unlock();
+    audio.setVolumes(save.loadSettings());
+    if (audio.isUnlocked()) audio.startMusic();
+  };
+  window.addEventListener('pointerdown', activateAudio, { capture: true, passive: true });
+  window.addEventListener('keydown', activateAudio, { capture: true, passive: true });
+
+  game.events.on(Phaser.Core.Events.PRE_STEP, () => {
+    input.beginFrame();
+    if (
+      !audio.isUnlocked() &&
+      (input.isDown('confirm') ||
+        input.isDown('jump') ||
+        input.isDown('attack') ||
+        input.isDown('dash') ||
+        input.isDown('grapple'))
+    ) {
+      activateAudio();
+    }
+  });
   game.events.on(Phaser.Core.Events.POST_STEP, () => input.endFrame());
 
   // Dev-only hook for browser automation and manual debugging (stripped from production builds).

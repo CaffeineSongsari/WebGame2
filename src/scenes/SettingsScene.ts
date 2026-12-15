@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { GAME_WIDTH } from '../config';
+import type { AudioService } from '../core/audio/AudioService';
 import type { InputService } from '../core/input/InputService';
 import type { SaveService } from '../core/save/SaveService';
 import type { SettingsData } from '../core/save/types';
@@ -25,6 +26,7 @@ function stepVolume(value: number, delta: number): number {
 export class SettingsScene extends Phaser.Scene {
   private controls!: InputService;
   private save!: SaveService;
+  private audio!: AudioService;
   private menu!: Menu;
   private settings!: SettingsData;
   private saveWarning!: Phaser.GameObjects.Text;
@@ -37,6 +39,7 @@ export class SettingsScene extends Phaser.Scene {
     const services = getServices(this);
     this.controls = services.input;
     this.save = services.save;
+    this.audio = services.audio;
     this.settings = this.save.loadSettings();
 
     createRuinsBackdrop(this);
@@ -121,6 +124,8 @@ export class SettingsScene extends Phaser.Scene {
 
   private persist(): void {
     const ok = this.save.saveSettings(this.settings);
+    this.audio.setVolumes(this.settings);
+    this.audio.play('uiConfirm');
     this.saveWarning.setText(ok ? '' : '설정을 저장하지 못했습니다 (이번 세션에만 적용)');
   }
 

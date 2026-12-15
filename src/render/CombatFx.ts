@@ -34,10 +34,12 @@ interface SparkOptions {
   dirX: number;
 }
 
-const MAX_SPARKS = 160;
+const MAX_SPARKS = 200;
 const FX_DEPTH = 25;
 const POPUP_DEPTH = 26;
 const POPUP_SHADOW = '#070d0f';
+/** Extra lift so boss popups clear the boss's 52px-tall body. */
+const BOSS_POPUP_LIFT = 24;
 
 const HIT_GREY = 0xb8c4bf;
 const HIT_GREY_LIGHT = 0xdde5e1;
@@ -90,9 +92,11 @@ export class CombatFx {
   spawnHitEffect(event: HitEvent): void {
     const x = Math.round(event.x);
     const y = Math.round(event.y);
+    // Boss hits report the boss center; float popups above its large body.
+    const topY = y - (event.enemyType === 'boss' ? BOSS_POPUP_LIFT : 0);
 
     if (event.blocked) {
-      this.addPopup('BLOCK', x, y - 8, HIT_GREY, 0.45, 8);
+      this.addPopup('BLOCK', x, topY - 8, HIT_GREY, 0.45, 8);
       this.spawnSparks(x, y, {
         count: 4,
         color: HIT_GREY,
@@ -116,9 +120,9 @@ export class CombatFx {
     const altColor = momentum ? 0xffffff : killed ? palette.amber : 0xfff1c0;
 
     if (killed) {
-      this.addPopup('KILL!', x, y - 13, momentum ? palette.cyan : KILL_HOT, 0.8, 16, 22, true);
+      this.addPopup('KILL!', x, topY - 13, momentum ? palette.cyan : KILL_HOT, 0.8, 16, 22, true);
       const sub = `-${event.damage}${momentum ? ' MOMENTUM!' : event.guardBroken ? ' BREAK!' : ''}`;
-      this.addPopup(sub, x, y + 3, momentum ? palette.cyan : palette.amber, 0.65, 10, 11, false, 60);
+      this.addPopup(sub, x, topY + 3, momentum ? palette.cyan : palette.amber, 0.65, 10, 11, false, 60);
       this.spawnSparks(x, y, {
         count: 9,
         color: burstColor,
@@ -137,7 +141,7 @@ export class CombatFx {
     }
 
     if (momentum) {
-      this.addPopup(`-${event.damage} MOMENTUM!`, x, y - 8, palette.cyan, 0.65, 16);
+      this.addPopup(`-${event.damage} MOMENTUM!`, x, topY - 8, palette.cyan, 0.65, 16);
       this.spawnSparks(x, y, {
         count: 8,
         color: palette.cyan,
@@ -156,7 +160,7 @@ export class CombatFx {
     }
 
     const label = event.guardBroken ? `-${event.damage} BREAK!` : `-${event.damage}`;
-    this.addPopup(label, x, y - 8, palette.amber, 0.55, 14);
+    this.addPopup(label, x, topY - 8, palette.amber, 0.55, 14);
     this.spawnSparks(x, y, {
       count: event.guardBroken ? 7 : 5,
       color: burstColor,
@@ -197,6 +201,210 @@ export class CombatFx {
         gravity: 130,
         drag: 1.5,
         streak: i % 2 === 0,
+      });
+    }
+  }
+
+  /** Boss wall-charge crash or slam landing: sparks, dust puffs and debris pixels. */
+  spawnBossImpact(kind: 'chargeWall' | 'slamLand', x: number, y: number): void {
+    const ox = Math.round(x);
+    const oy = Math.round(y);
+
+    if (kind === 'chargeWall') {
+      // Sharp debris streaks thrown off the wall.
+      for (let i = 0; i < 12; i += 1) {
+        const ang = Math.random() * Math.PI * 2;
+        const speed = 70 + Math.random() * 120;
+        const life = 0.22 + Math.random() * 0.26;
+        this.pushSpark({
+          x: ox + (Math.random() - 0.5) * 24,
+          y: oy - 8 + (Math.random() - 0.5) * 18,
+          vx: Math.cos(ang) * speed,
+          vy: Math.sin(ang) * speed - 40,
+          life,
+          maxLife: life,
+          color: i % 3 === 0 ? 0xffffff : i % 3 === 1 ? palette.amber : 0xfff1c0,
+          size: i % 4 === 0 ? 2 : 1,
+          gravity: 240,
+          drag: 1.4,
+          streak: true,
+        });
+      }
+      // Slow dust puffs.
+      for (let i = 0; i < 8; i += 1) {
+        const dir = i % 2 === 0 ? -1 : 1;
+        const life = 0.3 + Math.random() * 0.3;
+        this.pushSpark({
+          x: ox + (Math.random() - 0.5) * 30,
+          y: oy - 4 - Math.random() * 12,
+          vx: dir * (18 + Math.random() * 50),
+          vy: -8 - Math.random() * 26,
+          life,
+          maxLife: life,
+          color: i % 2 === 0 ? palette.paperDim : palette.paperMuted,
+          size: 2 + (i % 2),
+          gravity: -20,
+          drag: 1.8,
+          streak: false,
+        });
+      }
+      // Crack pixels lingering at the impact edge.
+      for (let i = 0; i < 6; i += 1) {
+        const life = 0.55 + Math.random() * 0.35;
+        this.pushSpark({
+          x: ox + (i % 2 === 0 ? -1 : 1) * (16 + Math.floor(i / 2) * 6 + Math.random() * 4),
+          y: oy - 16 + i * 3,
+          vx: 0,
+          vy: 0,
+          life,
+          maxLife: life,
+          color: i % 2 === 0 ? 0xffe0a8 : palette.amber,
+          size: 2,
+          gravity: 0,
+          drag: 0,
+          streak: false,
+        });
+      }
+      return;
+    }
+
+    // slamLand: dust ring racing sideways along the floor + bright shock pixels.
+    for (let i = 0; i < 18; i += 1) {
+      const dir = i % 2 === 0 ? -1 : 1;
+      const tier = Math.floor(i / 2);
+      const speed = 55 + tier * 18 + Math.random() * 35;
+      const life = 0.28 + Math.random() * 0.24;
+      this.pushSpark({
+        x: ox + dir * (10 + tier * 5),
+        y: oy - 2 - (i % 3),
+        vx: dir * speed,
+        vy: -(6 + Math.random() * 34),
+        life,
+        maxLife: life,
+        color:
+          i % 4 === 0
+            ? palette.amber
+            : i % 4 === 1
+              ? palette.paperDim
+              : i % 4 === 2
+                ? palette.paperMuted
+                : 0xfff1c0,
+        size: i % 3 === 0 ? 2 : 1,
+        gravity: 230,
+        drag: 1.6,
+        streak: i % 4 === 0,
+      });
+    }
+    // Flat dust flashes hugging the floor.
+    for (let i = 0; i < 8; i += 1) {
+      const dir = i % 2 === 0 ? -1 : 1;
+      const life = 0.32 + Math.random() * 0.25;
+      this.pushSpark({
+        x: ox + dir * (14 + Math.floor(i / 2) * 14 + Math.random() * 8),
+        y: oy - 1 + Math.floor(Math.random() * 2),
+        vx: dir * 20,
+        vy: 0,
+        life,
+        maxLife: life,
+        color: i % 2 === 0 ? palette.paperDim : palette.paperMuted,
+        size: 3,
+        gravity: 0,
+        drag: 2.5,
+        streak: false,
+      });
+    }
+  }
+
+  /** Boss defeat: layered flash, radial streaks, heavy debris chunks and rising smoke. */
+  spawnBossDefeated(x: number, y: number): void {
+    const ox = Math.round(x);
+    const oy = Math.round(y);
+
+    // Center flash (white core, then warm bloom).
+    this.pushSpark({
+      x: ox - 7,
+      y: oy - 7,
+      vx: 0,
+      vy: 0,
+      life: 0.14,
+      maxLife: 0.14,
+      color: 0xffffff,
+      size: 14,
+      gravity: 0,
+      drag: 0,
+      streak: false,
+    });
+    this.pushSpark({
+      x: ox - 4,
+      y: oy - 4,
+      vx: 0,
+      vy: 0,
+      life: 0.26,
+      maxLife: 0.26,
+      color: 0xfff1c0,
+      size: 8,
+      gravity: 0,
+      drag: 0,
+      streak: false,
+    });
+
+    // Radial bright streaks.
+    const streakColors = [0xffffff, KILL_HOT, palette.amber, 0xfff1c0];
+    for (let i = 0; i < 18; i += 1) {
+      const ang = (i / 18) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      const speed = 90 + Math.random() * 150;
+      const life = 0.3 + Math.random() * 0.35;
+      this.pushSpark({
+        x: ox + Math.cos(ang) * 8,
+        y: oy + Math.sin(ang) * 8,
+        vx: Math.cos(ang) * speed,
+        vy: Math.sin(ang) * speed - 20,
+        life,
+        maxLife: life,
+        color: streakColors[i % streakColors.length]!,
+        size: i % 3 === 0 ? 2 : 1,
+        gravity: 160,
+        drag: 1.3,
+        streak: true,
+      });
+    }
+
+    // Heavy debris chunks (rust / moss / iron).
+    const debrisColors = [palette.rust, palette.moss, 0x7b98a1, palette.rustDark, palette.mossLight];
+    for (let i = 0; i < 14; i += 1) {
+      const ang = Math.random() * Math.PI * 2;
+      const speed = 45 + Math.random() * 110;
+      const life = 0.5 + Math.random() * 0.45;
+      this.pushSpark({
+        x: ox + (Math.random() - 0.5) * 36,
+        y: oy - 4 + (Math.random() - 0.5) * 26,
+        vx: Math.cos(ang) * speed,
+        vy: Math.sin(ang) * speed - 70,
+        life,
+        maxLife: life,
+        color: debrisColors[i % debrisColors.length]!,
+        size: 2 + (i % 2),
+        gravity: 330,
+        drag: 0.4,
+        streak: false,
+      });
+    }
+
+    // Slow rising smoke.
+    for (let i = 0; i < 8; i += 1) {
+      const life = 0.7 + Math.random() * 0.4;
+      this.pushSpark({
+        x: ox + (Math.random() - 0.5) * 40,
+        y: oy - 8 - Math.random() * 20,
+        vx: (Math.random() - 0.5) * 26,
+        vy: -14 - Math.random() * 22,
+        life,
+        maxLife: life,
+        color: i % 2 === 0 ? palette.paperMuted : 0x4a636b,
+        size: 3 + (i % 2) * 2,
+        gravity: -28,
+        drag: 0.9,
+        streak: false,
       });
     }
   }

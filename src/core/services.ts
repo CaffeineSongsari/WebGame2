@@ -1,10 +1,12 @@
 import type Phaser from 'phaser';
+import type { AudioService } from './audio/AudioService';
 import type { InputService } from './input/InputService';
 import type { SaveService } from './save/SaveService';
 
 export interface GameServices {
   save: SaveService;
   input: InputService;
+  audio: AudioService;
   version: string;
 }
 
