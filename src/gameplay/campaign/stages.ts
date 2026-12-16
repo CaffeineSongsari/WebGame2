@@ -3,19 +3,25 @@ import { createCh101Level } from '../level/ch101Level';
 import { createCh201Level } from '../level/ch201Level';
 import { createCh202Level } from '../level/ch202Level';
 import { createCh203Level } from '../level/ch203Level';
+import { createCh301Level } from '../level/ch301Level';
+import { createCh302Level } from '../level/ch302Level';
+import { createCh303Level } from '../level/ch303Level';
 import { createSwingLevel } from '../level/swingLevel';
 import type { LevelData } from '../level/types';
 
-export type ChapterId = 'ch1' | 'ch2';
+export type ChapterId = 'ch1' | 'ch2' | 'ch3';
 export type StageId =
   | 'ch1-01'
   | 'ch1-02'
   | 'ch1-03'
   | 'ch2-01'
   | 'ch2-02'
-  | 'ch2-03';
-export type StageKind = 'combat' | 'swing' | 'boss';
-export type StageTheme = 'ruins' | 'canopy' | 'core' | 'surface' | 'steel';
+  | 'ch2-03'
+  | 'ch3-01'
+  | 'ch3-02'
+  | 'ch3-03';
+export type StageKind = 'combat' | 'swing' | 'boss' | 'finale';
+export type StageTheme = 'ruins' | 'canopy' | 'core' | 'surface' | 'steel' | 'tower' | 'manager';
 
 export interface StageDef {
   id: StageId;
@@ -43,6 +49,7 @@ export interface ChapterDef {
 
 export const CHAPTER1_LABEL = '챕터 1 — 이끼에 잠식된 폐허';
 export const CHAPTER2_LABEL = '챕터 2 — 지상 공사장';
+export const CHAPTER3_LABEL = '챕터 3 — 본사 타워';
 
 /**
  * Chapter 1 stage order:
@@ -128,6 +135,48 @@ export const CHAPTER2_STAGES: readonly StageDef[] = Object.freeze([
   },
 ]);
 
+/**
+ * Chapter 3 stage order (company tower → manager-only zone finale):
+ *   1. company tower entry (maintenance floors guarded by active robots)
+ *   2. managed floors (vertical ascent toward the top floor)
+ *   3. manager zone (authentication door, truth logs, ending)
+ */
+export const CHAPTER3_STAGES: readonly StageDef[] = Object.freeze([
+  {
+    id: 'ch3-01',
+    index: 0,
+    chapterId: 'ch3',
+    chapterLabel: CHAPTER3_LABEL,
+    name: 'CH.3-01 본사 타워',
+    subtitle: '유지보수 구역 — 경비 로봇의 층',
+    kind: 'combat',
+    theme: 'tower',
+    createLevel: createCh301Level,
+  },
+  {
+    id: 'ch3-02',
+    index: 1,
+    chapterId: 'ch3',
+    chapterLabel: CHAPTER3_LABEL,
+    name: 'CH.3-02 관리되는 층',
+    subtitle: '최상층으로 — 수직 상승',
+    kind: 'swing',
+    theme: 'tower',
+    createLevel: createCh302Level,
+  },
+  {
+    id: 'ch3-03',
+    index: 2,
+    chapterId: 'ch3',
+    chapterLabel: CHAPTER3_LABEL,
+    name: 'CH.3-03 관리자 구역',
+    subtitle: '관리자 인증 — 그리고 결말',
+    kind: 'finale',
+    theme: 'manager',
+    createLevel: createCh303Level,
+  },
+]);
+
 /** Ordered chapters; progression/unlock order is the flattened stage order. */
 export const CHAPTERS: readonly ChapterDef[] = Object.freeze([
   {
@@ -143,6 +192,13 @@ export const CHAPTERS: readonly ChapterDef[] = Object.freeze([
     label: CHAPTER2_LABEL,
     clearTitle: '챕터 2 클리어!',
     stages: CHAPTER2_STAGES,
+  },
+  {
+    id: 'ch3',
+    index: 2,
+    label: CHAPTER3_LABEL,
+    clearTitle: '챕터 3 클리어!',
+    stages: CHAPTER3_STAGES,
   },
 ]);
 

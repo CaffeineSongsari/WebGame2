@@ -17,6 +17,20 @@ export interface LoreTrigger {
 }
 
 /**
+ * Manager-only authentication door (chapter 3 finale). Walking up to the
+ * doorway opens it with an administrator-authentication announcement.
+ */
+export interface ManagerDoorSpec {
+  /** Trigger center at the doorway (world px, standing player height). */
+  x: number;
+  y: number;
+  /** Sign above the door. Defaults to '관리자 전용'. */
+  label?: string;
+  /** Announcement when authentication opens the door. Defaults to '관리자 인증 — 접근 허용'. */
+  message?: string;
+}
+
+/**
  * Enemy placement data stored in a level. Coordinates are the enemy BODY CENTER
  * in world pixels. Half extents come from `ENEMY_CONFIGS[type]` in combat/enemies.ts:
  * crawler 7x7, turret 8x10, moth 7x6.
@@ -97,4 +111,6 @@ export interface LevelData {
   hookPickup?: HookPickup;
   /** Optional environmental story signs/terminals, triggered once per run. */
   lore?: readonly LoreTrigger[];
+  /** Optional manager-only door that opens for the player (chapter 3 finale). */
+  managerDoor?: ManagerDoorSpec;
 }

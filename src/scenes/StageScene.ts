@@ -471,6 +471,12 @@ export class StageScene extends Phaser.Scene {
           this.audio.play('lore');
           this.view.showLore(event.text, event.kind);
           break;
+        case 'authDoor':
+          this.audio.play('auth');
+          this.view.showAuth(event.message);
+          this.cameras.main.flash(180, 160, 230, 235);
+          if (this.settings.screenShake) this.cameras.main.shake(60, 0.003);
+          break;
         case 'breakableBroken':
           this.view.spawnObstacleBreak(event.x, event.y);
           this.audio.play('obstacleBreak');
@@ -517,6 +523,21 @@ export class StageScene extends Phaser.Scene {
     const result = recordStageClear(this.saveData, this.stageId);
     this.nextStageId = result.nextStageId;
     this.persistPlayTime();
+
+    // The manager-zone finale hands off to the dedicated ending scene after
+    // recording the clear/save. (No regular stage-clear overlay.)
+    if (this.stageDef.kind === 'finale') {
+      this.nextStageId = null;
+      this.audio.play('stageClear');
+      this.exiting = true;
+      const slotId = this.slotId;
+      this.cameras.main.flash(320, 200, 240, 230);
+      this.cameras.main.fadeOut(600, 5, 9, 11);
+      this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+        this.scene.start('Ending', { slotId });
+      });
+      return;
+    }
 
     const justCompletedChapter = result.firstClear && result.chapterComplete;
     if (justCompletedChapter) {

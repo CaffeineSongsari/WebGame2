@@ -85,6 +85,40 @@ export const STEEL_THEME: ThemeColors = {
   tileRivet: 0x424d63,
 };
 
+/** Chapter 2/3 tower: sleek blue-teal corporate interior reclaimed by vines. */
+export const TOWER_THEME: ThemeColors = {
+  background: 0x081218,
+  checkerA: 0x0a151c,
+  checkerB: 0x0c1921,
+  gridLine: 0x16303b,
+  border: 0x25444f,
+  tileBody: 0x2b4452,
+  tileInset: 0x223844,
+  tileInsetHi: 0x3d5c6c,
+  tileShade: 0x1a2b35,
+  tileEdgeLight: 0xa9d9e0,
+  tileEdge: 0x6294a1,
+  tileSide: 0x456a79,
+  tileRivet: 0x3a5967,
+};
+
+/** Chapter 3 finale: bright ivory/cyan manager-only gallery with living growth. */
+export const MANAGER_THEME: ThemeColors = {
+  background: 0x102025,
+  checkerA: 0x13272d,
+  checkerB: 0x162c33,
+  gridLine: 0x24434a,
+  border: 0x3d5e63,
+  tileBody: 0x5f777a,
+  tileInset: 0x4d666a,
+  tileInsetHi: 0x7d999b,
+  tileShade: 0x3e555a,
+  tileEdgeLight: 0xe4f1e8,
+  tileEdge: 0x9bb7b6,
+  tileSide: 0x708c8e,
+  tileRivet: 0x5a797c,
+};
+
 export function getThemeColors(theme: StageTheme): ThemeColors {
   switch (theme) {
     case 'core':
@@ -93,6 +127,10 @@ export function getThemeColors(theme: StageTheme): ThemeColors {
       return SURFACE_THEME;
     case 'steel':
       return STEEL_THEME;
+    case 'tower':
+      return TOWER_THEME;
+    case 'manager':
+      return MANAGER_THEME;
     case 'ruins':
     case 'canopy':
     default:
@@ -108,6 +146,10 @@ export function themeBackgroundCss(theme: StageTheme): string {
       return '#1a2024';
     case 'steel':
       return '#14151c';
+    case 'tower':
+      return '#081218';
+    case 'manager':
+      return '#102025';
     default:
       return '#0b1418';
   }
@@ -361,10 +403,164 @@ function drawSteelBackdrop(
   }
 }
 
+function drawTowerBackdrop(
+  g: Phaser.GameObjects.Graphics,
+  width: number,
+  height: number,
+): void {
+  // Deep atrium glass: cold sky fading into corporate blue-teal darkness.
+  const sky = [0x07121b, 0x0a1924, 0x0f232f, 0x152d39, 0x1c3944, 0x25464e, 0x2f5359];
+  const horizon = Math.round(height * 0.64);
+  for (let i = 0; i < sky.length; i += 1) {
+    const y0 = Math.floor((horizon * i) / sky.length);
+    const y1 = Math.floor((horizon * (i + 1)) / sky.length);
+    rect(g, sky[i]!, 0, y0, width, y1 - y0, 1);
+  }
+  rect(g, 0x0b181f, 0, horizon, width, height - horizon, 1);
+  rect(g, 0x11242c, 0, horizon, width, 24, 0.6);
+
+  // Distant overgrown skyline seen through the curtain wall.
+  for (let i = 0; i < 24; i += 1) {
+    const bx = i * 54 + hash01(i * 19 + 3) * 26 - 12;
+    const bh = 34 + Math.floor(hash01(i * 31 + 7) * 96);
+    const bw = 28 + Math.floor(hash01(i * 43) * 22);
+    const top = horizon - bh;
+    rect(g, 0x0c1b25, bx, top, bw, bh, 0.92);
+    rect(g, 0x1e463f, bx + 2, top - 2, bw - 4, 3, 0.7);
+    if (i % 3 === 0) rect(g, 0x27574b, bx + 6, top - 6, 2, 5, 0.7);
+    for (let k = 0; k < 3; k += 1) {
+      if (hash01(i * 73 + k * 11) < 0.45) continue;
+      rect(g, k % 2 === 0 ? 0x6dd2da : 0xe0b56d, bx + 6 + k * 8, top + 12 + k * 15, 3, 2, 0.5);
+    }
+  }
+
+  // Clean glass curtain-wall mullions (vertical) + floor bands.
+  for (let x = 0; x <= width; x += 96) {
+    rect(g, 0x4b8794, x, 0, 2, height, 0.2);
+    rect(g, 0x9bd5dd, x, 0, 1, height, 0.12);
+  }
+  for (let y = 0; y <= height; y += 112) {
+    rect(g, 0x3f7480, 0, y, width, 2, 0.18);
+  }
+
+  // Interior maintenance pillars with cyan strips and tiny status lights.
+  for (let x = 36; x < width; x += 188) {
+    rect(g, 0x0d1d26, x, 0, 26, height, 0.88);
+    rect(g, 0x22414d, x, 0, 2, height, 0.8);
+    rect(g, 0x4eb2c1, x + 12, 12, 2, Math.max(8, height - 24), 0.34);
+    for (let y = 22; y < height; y += 30) {
+      rect(g, y % 60 === 22 ? 0x74e0cf : 0x2b5563, x + 18, y, 2, 2, 0.55);
+    }
+  }
+
+  // Vines and moss creeping in from the edges of the managed interior.
+  for (let i = 0; i < 12; i += 1) {
+    const vx = hash01(i * 37 + 5) * width;
+    const len = 48 + Math.floor(hash01(i * 53 + 9) * 110);
+    const startY = i % 3 === 0 ? horizon + 17 : Math.max(0, horizon - 128 - (i % 4) * 18);
+    for (let k = 0; k < len; k += 6) {
+      const sx = vx + Math.round(Math.sin((k + i * 7) * 0.17) * 4);
+      rect(g, k % 18 === 0 ? 0x3f7f52 : 0x27543e, sx, startY + k, 2, 6, 0.6);
+      if (k % 12 === 0) rect(g, 0x64a86a, sx + (k % 24 === 0 ? -3 : 3), startY + k + 2, 3, 2, 0.55);
+    }
+  }
+}
+
+function drawManagerBackdrop(
+  g: Phaser.GameObjects.Graphics,
+  width: number,
+  height: number,
+): void {
+  // Dawn beyond the top-floor panoramic windows: teal to soft warm gold.
+  const sky = [0x0f2630, 0x15333e, 0x1e444c, 0x2e5959, 0x4a6e62, 0x788a6e, 0xab9d78];
+  const horizon = Math.round(height * 0.7);
+  for (let i = 0; i < sky.length; i += 1) {
+    const y0 = Math.floor((horizon * i) / sky.length);
+    const y1 = Math.floor((horizon * (i + 1)) / sky.length);
+    rect(g, sky[i]!, 0, y0, width, y1 - y0, 1);
+  }
+  rect(g, 0x15282d, 0, horizon, width, height - horizon, 1);
+  rect(g, 0x1d3438, 0, horizon, width, 26, 0.6);
+
+  // Low sunrise glow.
+  const sunX = Math.round(width * 0.34);
+  const sunY = Math.round(height * 0.36);
+  rect(g, 0xd7b98a, sunX - 82, sunY - 34, 164, 68, 0.06);
+  rect(g, 0xe9c995, sunX - 42, sunY - 24, 84, 48, 0.1);
+  rect(g, 0xffe2ad, sunX - 18, sunY - 18, 36, 36, 0.42);
+  rect(g, 0xfff1cf, sunX - 10, sunY - 10, 20, 20, 0.5);
+
+  // Soft dawn clouds.
+  for (let i = 0; i < 14; i += 1) {
+    const cx = hash01(i * 23 + 11) * width;
+    const cy = height * (0.08 + hash01(i * 41 + 2) * 0.36);
+    const cw = 46 + hash01(i * 59) * 112;
+    rect(g, i % 2 === 0 ? 0xc9c7ae : 0x5e7f7c, cx, cy, cw, 2, 0.1);
+  }
+
+  // Overgrown city canopy silhouettes outside: life reclaiming the skyline.
+  for (let i = 0; i < 22; i += 1) {
+    const bx = i * 58 + hash01(i * 17 + 5) * 24 - 12;
+    const bh = 34 + Math.floor(hash01(i * 29 + 9) * 82);
+    const bw = 30 + Math.floor(hash01(i * 47) * 20);
+    const top = horizon - bh;
+    rect(g, 0x152d33, bx, top, bw, bh, 0.86);
+    // Rooftop gardens / trees.
+    for (let k = 0; k < 4; k += 1) {
+      const tx = bx + 3 + k * Math.floor(bw / 4);
+      const th = 5 + Math.floor(hash01(i * 71 + k * 13) * 9);
+      rect(g, k % 2 === 0 ? 0x2c6048 : 0x214a3c, tx, top - th, 4, th + 3, 0.8);
+      rect(g, 0x5c9765, tx + 1, top - th, 2, 2, 0.55);
+    }
+    for (let k = 0; k < 3; k += 1) {
+      if (hash01(i * 83 + k * 11) < 0.5) continue;
+      rect(g, 0x7fb28a, bx + 5 + k * 8, top + 12 + k * 14, 3, 2, 0.26);
+    }
+  }
+
+  // Luminous clean architectural wall panels + panoramic window mullions.
+  for (let x = 0; x < width; x += 172) {
+    rect(g, 0xd7e9df, x, 0, 10, height, 0.17);
+    rect(g, 0x9fe6dd, x + 4, 0, 2, height, 0.2);
+    rect(g, 0x11262c, x + 10, 0, 2, height, 0.35);
+  }
+  for (let x = 24; x <= width; x += 128) {
+    rect(g, 0xb5d6d2, x, 0, 2, height, 0.16);
+  }
+  for (let y = 0; y <= height; y += 126) {
+    rect(g, 0xd5e9e1, 0, y, width, 2, 0.13);
+    rect(g, 0x29505a, 0, y + 2, width, 1, 0.2);
+  }
+
+  // Hanging indoor gardens / vines escaping broken panes.
+  for (let i = 0; i < 10; i += 1) {
+    const vx = hash01(i * 43 + 7) * width;
+    const len = 40 + Math.floor(hash01(i * 61 + 3) * 100);
+    const startY = i % 2 === 0 ? 0 : Math.max(0, horizon - 96 - (i % 3) * 22);
+    for (let k = 0; k < len; k += 6) {
+      const sx = vx + Math.round(Math.sin((k + i * 9) * 0.16) * 4);
+      rect(g, k % 18 === 0 ? 0x75b57a : 0x3a7856, sx, startY + k, 2, 6, 0.62);
+      if (k % 12 === 0) rect(g, 0xa6d391, sx + (k % 24 === 0 ? -3 : 3), startY + k + 2, 3, 2, 0.55);
+    }
+  }
+  // Drifting motes of light.
+  for (let i = 0; i < 28; i += 1) {
+    rect(
+      g,
+      i % 3 === 0 ? 0xffe7b0 : 0xa7e8df,
+      hash01(i * 67 + 1) * width,
+      hash01(i * 79 + 4) * height,
+      i % 4 === 0 ? 2 : 1,
+      i % 4 === 0 ? 2 : 1,
+      0.18,
+    );
+  }
+}
+
 /**
- * Draw the low-contrast, non-colliding world backdrop for the surface/steel
- * themes. The static tile layer draws the subtle checker/grid and collision
- * tiles on top afterwards.
+ * Draw the low-contrast, non-colliding world backdrop for the M5/M6 themes.
+ * The static tile layer draws the subtle checker/grid and collision tiles on
+ * top afterwards.
  */
 export function drawThemeBackdrop(
   g: Phaser.GameObjects.Graphics,
@@ -374,4 +570,6 @@ export function drawThemeBackdrop(
 ): void {
   if (theme === 'surface') drawSurfaceBackdrop(g, width, height);
   else if (theme === 'steel') drawSteelBackdrop(g, width, height);
+  else if (theme === 'tower') drawTowerBackdrop(g, width, height);
+  else if (theme === 'manager') drawManagerBackdrop(g, width, height);
 }

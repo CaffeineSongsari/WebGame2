@@ -31,7 +31,7 @@ const CONTEXT_Y = 200;
 const SHORTCUT_Y = 214;
 const FOOTER_Y = 250;
 const TOAST_Y = 239;
-const SLOT_SUBTITLE = '챕터 1~2 · 폐허에서 공사장까지';
+const SLOT_SUBTITLE = '챕터 1~3 · 폐허에서 관리자 구역까지';
 
 interface SlotCardView {
   arrow: Phaser.GameObjects.Text;

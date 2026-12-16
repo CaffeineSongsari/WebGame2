@@ -124,6 +124,13 @@ export type SimEvent =
   | { type: 'hookPickup'; x: number; y: number; objective: string | null }
   | { type: 'lore'; id: string; kind: 'sign' | 'log'; text: string; x: number; y: number }
   | {
+      type: 'authDoor';
+      x: number;
+      y: number;
+      label: string;
+      message: string;
+    }
+  | {
       type: 'breakableBroken';
       /** Tile coordinates destroyed by this hit, in scan order. */
       tiles: readonly { tx: number; ty: number }[];

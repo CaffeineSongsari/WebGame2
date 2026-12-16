@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   CORE_THEME,
+  MANAGER_THEME,
   RUINS_THEME,
   STEEL_THEME,
   SURFACE_THEME,
+  TOWER_THEME,
   drawThemeBackdrop,
   getThemeColors,
   themeBackgroundCss,
@@ -18,7 +20,11 @@ interface RectCall {
   h: number;
 }
 
-function recordBackdrop(theme: 'surface' | 'steel', width: number, height: number): RectCall[] {
+function recordBackdrop(
+  theme: 'surface' | 'steel' | 'tower' | 'manager',
+  width: number,
+  height: number,
+): RectCall[] {
   const calls: RectCall[] = [];
   let color = 0;
   let alpha = 1;
@@ -42,15 +48,28 @@ describe('M5 theme palettes and procedural backdrop', () => {
     expect(getThemeColors('core')).toBe(CORE_THEME);
     expect(getThemeColors('surface')).toBe(SURFACE_THEME);
     expect(getThemeColors('steel')).toBe(STEEL_THEME);
-    expect(new Set([RUINS_THEME, CORE_THEME, SURFACE_THEME, STEEL_THEME]).size).toBe(4);
+    expect(getThemeColors('tower')).toBe(TOWER_THEME);
+    expect(getThemeColors('manager')).toBe(MANAGER_THEME);
+    expect(
+      new Set([RUINS_THEME, CORE_THEME, SURFACE_THEME, STEEL_THEME, TOWER_THEME, MANAGER_THEME]).size,
+    ).toBe(6);
 
     expect(themeBackgroundCss('ruins')).toBe('#0b1418');
     expect(themeBackgroundCss('canopy')).toBe('#0b1418');
     expect(themeBackgroundCss('core')).toBe('#120f12');
     expect(themeBackgroundCss('surface')).toBe('#1a2024');
     expect(themeBackgroundCss('steel')).toBe('#14151c');
+    expect(themeBackgroundCss('tower')).toBe('#081218');
+    expect(themeBackgroundCss('manager')).toBe('#102025');
 
-    for (const theme of [RUINS_THEME, CORE_THEME, SURFACE_THEME, STEEL_THEME]) {
+    for (const theme of [
+      RUINS_THEME,
+      CORE_THEME,
+      SURFACE_THEME,
+      STEEL_THEME,
+      TOWER_THEME,
+      MANAGER_THEME,
+    ]) {
       for (const value of Object.values(theme)) {
         expect(Number.isInteger(value)).toBe(true);
         expect(value).toBeGreaterThanOrEqual(0);
@@ -101,6 +120,30 @@ describe('M5 theme palettes and procedural backdrop', () => {
     // Dusk horizon and sun glow use warm colors; silhouette frames use cold darks.
     expect(calls.some((c) => c.color === 0xf0ab6d)).toBe(true);
     expect(calls.some((c) => c.color === 0x0e141e)).toBe(true);
+  });
+
+  it('draws finite positive pixel rects for the tower atrium and manager gallery backdrops', () => {
+    const cases = [
+      { theme: 'tower' as const, width: 1536, height: 480, accent: 0x4eb2c1 },
+      { theme: 'manager' as const, width: 1440, height: 448, accent: 0xffe2ad },
+    ];
+    for (const item of cases) {
+      const calls = recordBackdrop(item.theme, item.width, item.height);
+      expect(calls.length, item.theme).toBeGreaterThan(180);
+      expect(new Set(calls.map((c) => c.color)).size, item.theme).toBeGreaterThan(10);
+      for (const c of calls) {
+        for (const v of [c.x, c.y, c.w, c.h, c.alpha]) expect(Number.isFinite(v)).toBe(true);
+        expect(c.w, item.theme).toBeGreaterThan(0);
+        expect(c.h, item.theme).toBeGreaterThan(0);
+        expect(c.alpha, item.theme).toBeGreaterThan(0);
+        expect(c.alpha, item.theme).toBeLessThanOrEqual(1);
+        expect(c.x, item.theme).toBeGreaterThanOrEqual(-40);
+        expect(c.x + c.w, item.theme).toBeLessThanOrEqual(item.width + 220);
+        expect(c.y, item.theme).toBeGreaterThanOrEqual(0);
+        expect(c.y + c.h, item.theme).toBeLessThanOrEqual(item.height + 4);
+      }
+      expect(calls.some((c) => c.color === item.accent), item.theme).toBe(true);
+    }
   });
 
   it('leaves legacy themes untouched (no extra backdrop commands)', () => {

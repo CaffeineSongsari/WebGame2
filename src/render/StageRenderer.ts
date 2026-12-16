@@ -19,7 +19,7 @@ import type { EnemyEntity } from '../gameplay/combat/enemies';
 import type { ProjectileSnapshot, SimEvent } from '../gameplay/combat/state';
 import { TileKind, type TileGrid } from '../gameplay/collision/TileGrid';
 import { PLAYER_HALF_H, PLAYER_HALF_W, TILE_SIZE } from '../gameplay/constants';
-import type { LevelData, LoreTrigger } from '../gameplay/level/types';
+import type { LevelData, LoreTrigger, ManagerDoorSpec } from '../gameplay/level/types';
 import type { PlayerSnapshot } from '../gameplay/Simulation';
 import { css, palette } from '../ui/palette';
 import { drawPanel } from '../ui/panel';
@@ -128,6 +128,11 @@ function isSolidKind(kind: TileKind): boolean {
   return kind === TileKind.Solid || kind === TileKind.Anchor;
 }
 
+/** Themes with illustrated backdrops + modern/industrial tile dressing. */
+function isIndustrialTheme(theme: StageTheme): boolean {
+  return theme === 'surface' || theme === 'steel' || theme === 'tower' || theme === 'manager';
+}
+
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
@@ -196,6 +201,14 @@ export class StageRenderer {
   private readonly loreBg: Phaser.GameObjects.Graphics;
   private readonly loreText: Phaser.GameObjects.Text;
   private loreTween: Phaser.Tweens.Tween | null = null;
+
+  // M6 manager-only authentication door + announcement banner.
+  private managerDoorLabel: Phaser.GameObjects.Text | null = null;
+  private doorOpenedAt = -1;
+  private lastDoorOpen = false;
+  private readonly authBg: Phaser.GameObjects.Graphics;
+  private readonly authText: Phaser.GameObjects.Text;
+  private authTween: Phaser.Tweens.Tween | null = null;
 
   // M4 hook-less opening UI: bottom hint swaps with hook availability and the
   // short objective line appears under the top bar once the hook is collected.
@@ -358,6 +371,32 @@ export class StageRenderer {
       .setDepth(107)
       .setVisible(false);
 
+    // --- Manager-door authentication banner --------------------------------
+    this.authBg = scene.add.graphics().setScrollFactor(0).setDepth(108).setVisible(false);
+    this.authText = scene.add
+      .text(0, 0, '', pixelTextStyle(22, COLORS.paleCyan, { fontStyle: 'bold' }))
+      .setScrollFactor(0)
+      .setDepth(109)
+      .setVisible(false);
+
+    // World-space sign above the manager-only door (if the level has one).
+    const doorSpec = level.managerDoor;
+    if (doorSpec) {
+      const floorY = Math.round(doorSpec.y + PLAYER_HALF_H);
+      this.managerDoorLabel = scene.add
+        .text(
+          Math.round(doorSpec.x),
+          floorY - 56,
+          doorSpec.label ?? '관리자 전용',
+          pixelTextStyle(11, palette.amber, {
+            fontStyle: 'bold',
+            backgroundColor: '#081218',
+          }),
+        )
+        .setOrigin(0.5, 1)
+        .setDepth(21);
+    }
+
     // --- Debug overlay (hidden by default) ----------------------------------
     this.debugGfx = scene.add.graphics().setDepth(30).setVisible(false);
     this.debugBg = scene.add.graphics().setScrollFactor(0).setDepth(39).setVisible(false);
@@ -450,6 +489,44 @@ export class StageRenderer {
       onComplete: () => {
         this.loreBg.setVisible(false);
         this.loreText.setVisible(false);
+      },
+    });
+  }
+
+  /** Center-screen announcement when the manager-only door recognizes the player. */
+  showAuth(message: string): void {
+    this.authTween?.stop();
+    this.authText.setText(message).setAlpha(1).setVisible(true);
+    const width = Math.min(GAME_WIDTH - 16, Math.ceil(this.authText.width) + 58);
+    const height = 36;
+    const x = Math.round((GAME_WIDTH - width) / 2);
+    const y = 66;
+    const g = this.authBg;
+    g.clear();
+    fill(g, palette.ink, x, y, width, height, 0.94);
+    fill(g, 0x0a2229, x + 1, y + 1, width - 2, height - 2, 0.96);
+    fill(g, palette.cyan, x, y, width, 1, 0.95);
+    fill(g, palette.cyan, x, y + height - 1, width, 1, 0.95);
+    fill(g, palette.cyan, x, y, 1, height, 0.9);
+    fill(g, palette.cyan, x + width - 1, y, 1, height, 0.9);
+    fill(g, COLORS.paleCyan, x + 6, y + 6, 3, 3, 0.9);
+    fill(g, COLORS.paleCyan, x + 7, y + 9, 1, 6, 0.9);
+    fill(g, COLORS.paleCyan, x + 9, y + 14, 5, 1, 0.9);
+    fill(g, COLORS.paleCyan, x + 13, y + 12, 1, 3, 0.9);
+    fill(g, COLORS.paleCyan, x + width - 15, y + 12, 9, 1, 0.8);
+    fill(g, palette.cyan, x + width - 15, y + 16, 6, 1, 0.65);
+    fill(g, palette.cyan, x + width - 15, y + 20, 4, 1, 0.55);
+    g.setAlpha(1).setVisible(true);
+    this.authText.setPosition(Math.round((GAME_WIDTH - this.authText.width) / 2) + 8, y + 3);
+    this.authTween = this.scene.tweens.add({
+      targets: [this.authBg, this.authText],
+      alpha: 0,
+      delay: 2600,
+      duration: 450,
+      ease: 'Linear',
+      onComplete: () => {
+        this.authBg.setVisible(false);
+        this.authText.setVisible(false);
       },
     });
   }
@@ -648,6 +725,81 @@ export class StageRenderer {
     }
   }
 
+  /** Manager-only sliding door: locked panels part with cyan light on authentication. */
+  private drawManagerDoor(
+    g: Phaser.GameObjects.Graphics,
+    door: ManagerDoorSpec,
+    open: boolean,
+    elapsed: number,
+  ): void {
+    const x = Math.round(door.x);
+    const floorY = Math.round(door.y + PLAYER_HALF_H);
+    const w = 48;
+    const h = 50;
+    const left = x - w / 2;
+    const top = floorY - h;
+    const k = open
+      ? this.doorOpenedAt >= 0
+        ? clamp01((this.clockSeconds - this.doorOpenedAt) / 0.4)
+        : 1
+      : 0;
+
+    // Door frame / lintel.
+    fill(g, palette.ink, left - 5, top - 5, w + 10, h + 5, 0.95);
+    fill(g, this.theme.tileEdgeLight, left - 3, top - 3, w + 6, 2, 0.9);
+    fill(g, this.theme.tileEdge, left - 3, top - 1, 2, h + 1, 0.85);
+    fill(g, this.theme.tileEdge, left + w + 1, top - 1, 2, h + 1, 0.85);
+    fill(g, this.theme.tileShade, left - 1, top - 1, w + 2, 2, 0.9);
+
+    // Recessed doorway + inner light spilling out as it opens.
+    fill(g, 0x061319, left, top, w, h, 1);
+    if (k > 0) {
+      fill(g, palette.cyan, left + 3, top + 2, w - 6, h - 2, 0.1 + 0.16 * k);
+      fill(g, COLORS.paleCyan, x - 4, top + 4, 8, h - 4, 0.2 * k);
+    }
+
+    // Two sliding panels retreat toward the frame edges.
+    const gap = Math.round(k * (w / 2 + 2));
+    const panelH = h - 4;
+    const leftW = x - gap - left;
+    if (leftW > 0) {
+      fill(g, 0x8ba7a8, left, top + 2, leftW, panelH, 1);
+      fill(g, 0xdcebe6, left, top + 2, leftW, 1, 0.9);
+      fill(g, 0x547377, left, top + 2, 2, panelH, 0.9);
+      fill(g, 0x6c898c, left + 2, top + 4, Math.max(0, leftW - 4), 1, 0.55);
+      if (leftW > 9) {
+        const insX = left + leftW - 7;
+        fill(g, 0x3f5d62, insX, top + 9, 4, panelH - 18, 0.9);
+        fill(g, palette.cyan, insX + 1, top + 13, 2, 10, 0.45 + 0.25 * Math.sin(elapsed * 4));
+      }
+    }
+    const rightStart = x + gap;
+    const rightW = left + w - rightStart;
+    if (rightW > 0) {
+      fill(g, 0x8ba7a8, rightStart, top + 2, rightW, panelH, 1);
+      fill(g, 0xdcebe6, rightStart, top + 2, rightW, 1, 0.9);
+      fill(g, 0x547377, rightStart, top + 2, 2, panelH, 0.9);
+      fill(g, 0x6c898c, rightStart + 2, top + 4, Math.max(0, rightW - 4), 1, 0.55);
+      if (rightW > 9) {
+        fill(g, 0x3f5d62, rightStart + 3, top + 9, 4, panelH - 18, 0.9);
+        fill(g, palette.cyan, rightStart + 4, top + 13, 2, 10, 0.45 + 0.25 * Math.sin(elapsed * 4 + 1));
+      }
+    }
+
+    // Center seam + authentication lock lamp while mostly closed.
+    if (k < 0.55) {
+      fill(g, palette.ink, x - 1, top + 4, 2, h - 6, 0.45);
+      fill(g, palette.ink, x - 4, top + 23, 8, 9, 0.92);
+      const lamp = open ? palette.cyan : Math.sin(elapsed * 5) > 0.1 ? palette.amber : 0x8a6a2f;
+      fill(g, lamp, x - 3, top + 24, 6, 7, 0.95);
+      fill(g, palette.ink, x - 1, top + 26, 2, 3, 0.75);
+      fill(g, 0xffffff, x - 2, top + 25, 1, 1, 0.8);
+    }
+
+    // Threshold strip.
+    fill(g, open ? palette.cyan : palette.amber, left + 2, floorY - 1, w - 4, 1, open ? 0.85 : 0.45);
+  }
+
   /** Intact mossy roots / corroded gate covering a Breakable cell. */
   private drawBreakableTile(
     g: Phaser.GameObjects.Graphics,
@@ -659,7 +811,7 @@ export class StageRenderer {
     const grid = this.level.grid;
     const x = tx * ts;
     const y = ty * ts;
-    if (this.stageTheme === 'surface' || this.stageTheme === 'steel') {
+    if (isIndustrialTheme(this.stageTheme)) {
       this.drawBreakableBarricadeTile(g, tx, ty, ts, elapsed);
       return;
     }
@@ -899,6 +1051,18 @@ export class StageRenderer {
       for (const trigger of this.level.lore) {
         this.drawLoreProp(g, trigger, elapsed);
       }
+    }
+    const doorSpec = this.level.managerDoor;
+    if (doorSpec) {
+      if (this.lastDoorOpen !== s.authDoorOpen) {
+        this.lastDoorOpen = s.authDoorOpen;
+        if (s.authDoorOpen) {
+          this.doorOpenedAt = this.clockSeconds;
+          this.managerDoorLabel?.setColor(css(palette.cyan));
+        }
+      }
+      if (!s.authDoorOpen) this.doorOpenedAt = -1;
+      this.drawManagerDoor(g, doorSpec, s.authDoorOpen, elapsed);
     }
     for (const tile of this.breakableTiles) {
       if (grid.tileAt(tile.tx, tile.ty) === TileKind.Breakable) {
@@ -3065,7 +3229,7 @@ export class StageRenderer {
     g.fillStyle(theme.background, 1);
     g.fillRect(0, 0, width, height);
 
-    const backdropTheme = this.stageTheme === 'surface' || this.stageTheme === 'steel';
+    const backdropTheme = isIndustrialTheme(this.stageTheme);
     if (backdropTheme) drawThemeBackdrop(g, this.stageTheme, width, height);
 
     // Large checkerboard gives a sense of speed without visual noise. On the
@@ -3141,7 +3305,7 @@ export class StageRenderer {
     g.fillRect(x + 1, y + ts - 1, ts - 1, 1);
 
     // M5 industrial dressing: bolts, panel seams and occasional rust streaks.
-    if (this.stageTheme === 'surface' || this.stageTheme === 'steel') {
+    if (isIndustrialTheme(this.stageTheme)) {
       const seed = (tx * 7 + ty * 13) & 3;
       g.fillStyle(theme.tileRivet, 0.95);
       g.fillRect(x + 4, y + ts - 5, 2, 2);
@@ -3195,7 +3359,7 @@ export class StageRenderer {
   private drawHazardTile(g: Phaser.GameObjects.Graphics, tx: number, ty: number, ts: number): void {
     const x = tx * ts;
     const y = ty * ts;
-    if (this.stageTheme === 'surface' || this.stageTheme === 'steel') {
+    if (isIndustrialTheme(this.stageTheme)) {
       // Exposed rebar / broken girder spikes in the construction theme.
       const base = this.stageTheme === 'steel' ? 0x2a3042 : 0x3a3c38;
       g.fillStyle(base, 1);

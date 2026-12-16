@@ -118,6 +118,11 @@ export const HOOK_PICKUP_HALF_H = 16;
 /** Half extents of a lore sign/terminal trigger around the player center (px). */
 export const LORE_TRIGGER_HALF_W = 24;
 export const LORE_TRIGGER_HALF_H = 24;
+/** Trigger half extents for the manager-only authentication door. */
+export const AUTH_DOOR_HALF_W = 28;
+export const AUTH_DOOR_HALF_H = 40;
+export const DEFAULT_MANAGER_DOOR_LABEL = '관리자 전용';
+export const DEFAULT_MANAGER_DOOR_MESSAGE = '관리자 인증 — 접근 허용';
 
 /** One rendered frame worth of player intent, sampled from InputService. */
 export interface FrameInput {
@@ -170,6 +175,8 @@ export interface PlayerSnapshot {
   hasHook: boolean;
   /** Short objective line shown in the HUD after the hook pickup (null when none). */
   objective: string | null;
+  /** True once the manager-only door has authenticated the player. */
+  authDoorOpen: boolean;
   coyote: number;
   jumpBuffer: number;
   dashCooldown: number;
@@ -307,6 +314,7 @@ export class Simulation {
       target: null,
       hasHook: !level.hookPickup,
       objective: null,
+      authDoorOpen: false,
       coyote: 0,
       jumpBuffer: 0,
       dashCooldown: 0,
@@ -557,6 +565,7 @@ export class Simulation {
     s.target = null;
     s.hasHook = startsWithHook;
     s.objective = startsWithHook ? (this.level.hookPickup?.objective ?? null) : null;
+    s.authDoorOpen = false;
     s.coyote = COYOTE_TIME;
     s.jumpBuffer = 0;
     s.dashCooldown = 0;
@@ -715,6 +724,27 @@ export class Simulation {
         y: trigger.y,
       });
     }
+  }
+
+  /** Authenticate and open the manager-only door once the player reaches it. */
+  private updateManagerDoor(): void {
+    const s = this.snap;
+    const door = this.level.managerDoor;
+    if (!door || s.authDoorOpen) return;
+    if (
+      Math.abs(s.x - door.x) > AUTH_DOOR_HALF_W ||
+      Math.abs(s.y - door.y) > AUTH_DOOR_HALF_H
+    ) {
+      return;
+    }
+    s.authDoorOpen = true;
+    this.emit({
+      type: 'authDoor',
+      x: door.x,
+      y: door.y,
+      label: door.label ?? DEFAULT_MANAGER_DOOR_LABEL,
+      message: door.message ?? DEFAULT_MANAGER_DOOR_MESSAGE,
+    });
   }
 
   private overlapsTile(kind: TileKind): boolean {
@@ -1523,6 +1553,7 @@ export class Simulation {
     if (!dead) {
       this.updateHookPickup();
       this.updateLoreTriggers();
+      this.updateManagerDoor();
     }
     this.resolvePlayerAttackHits();
 

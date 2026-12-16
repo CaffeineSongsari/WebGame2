@@ -43,11 +43,17 @@ const TOAST_Y = 228;
 const FOOTER_Y = 250;
 const MISSING_MESSAGE = '슬롯 정보를 불러올 수 없습니다';
 
-const KIND_LABEL: Record<StageKind, string> = { combat: '전투', swing: '스윙', boss: '보스' };
+const KIND_LABEL: Record<StageKind, string> = {
+  combat: '전투',
+  swing: '스윙',
+  boss: '보스',
+  finale: '엔딩',
+};
 const KIND_COLOR: Record<StageKind, number> = {
   combat: palette.leaf,
   swing: palette.cyan,
   boss: palette.amber,
+  finale: palette.paper,
 };
 const THEME_LABEL: Record<StageTheme, string> = {
   ruins: '폐허',
@@ -55,6 +61,8 @@ const THEME_LABEL: Record<StageTheme, string> = {
   core: '코어',
   surface: '지상',
   steel: '철골',
+  tower: '타워',
+  manager: '관리자',
 };
 
 interface StageCardView {
@@ -82,7 +90,7 @@ function stageTitleOf(stage: StageDef): string {
 }
 
 function rewardLabelOf(stage: StageDef): string {
-  if (stage.kind === 'boss') return '챕터 클리어';
+  if (stage.kind === 'boss' || stage.kind === 'finale') return '챕터 클리어';
   const nextId = getNextStageId(stage.id);
   const next = nextId ? getStageDef(nextId) : undefined;
   return next ? `${stageCodeOf(next)} 해금` : '다음 스테이지 해금';

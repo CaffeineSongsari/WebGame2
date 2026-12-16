@@ -7,6 +7,7 @@ import { SaveService } from './core/save/SaveService';
 import { createBrowserStorage } from './core/save/storage';
 import { SERVICES_REGISTRY_KEY, type GameServices } from './core/services';
 import { CreditsScene } from './scenes/CreditsScene';
+import { EndingScene } from './scenes/EndingScene';
 import { SettingsScene } from './scenes/SettingsScene';
 import { SlotSelectScene } from './scenes/SlotSelectScene';
 import { StageScene } from './scenes/StageScene';
@@ -90,7 +91,15 @@ async function boot(): Promise<void> {
         gameInstance.registry.set(SERVICES_REGISTRY_KEY, services);
       },
     },
-    scene: [TitleScene, SlotSelectScene, StageSelectScene, StageScene, SettingsScene, CreditsScene],
+    scene: [
+      TitleScene,
+      SlotSelectScene,
+      StageSelectScene,
+      StageScene,
+      EndingScene,
+      SettingsScene,
+      CreditsScene,
+    ],
   });
 
   input.attach();
