@@ -142,3 +142,4 @@ tests/stages.test.ts, progress.test.ts, audio.test.ts  기대값 갱신
   - 타이틀(`M4 STORY OPENING · v0.4.0-m4`) → 새 게임 → 슬롯 1 → 스테이지 선택(CH.1-01 부제 `지하 폐허 — 관리 로봇의 흔적`) → CH.1-01 시작.
   - 실제 키보드 입력으로 2타일 단차 점프 → 뿌리 장애물 앞 도달 → 공격 2회로 뿌리 4타일 파괴·통로 개방 확인 → 일시정지 → 스테이지 선택 → 타이틀 → 이어하기 → 스테이지 선택. 플레이 시간 저장(5880ms) 확인.
 - **문서용 스크린샷**: `docs/images/m4-opening.png`, `m4-root-barrier.png`, `m4-hook-pickup.png`, `m4-anchor-chain.png` (개발 서버 1280×720 캡처).
+- **GitHub Pages 라이브 검증**: 커밋 `7ef480f` 푸시 → Actions run `49782445118` build/deploy 모두 success. <https://caffeinesongsari.github.io/WebGame2/?live=m4-…> 응답 200, 개발 훅 없음, 타이틀 `M4 STORY OPENING · v0.4.0-m4`, 스테이지 선택 CH.1-01 새 부제, 실제 키보드로 단차 점프 → 뿌리 4타일 파괴 통과, `webgame2:save:slot:1` 플레이 시간(6027ms) 저장, 실패 요청·페이지 오류 0건.
