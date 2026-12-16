@@ -1,17 +1,27 @@
 import { createBossLevel } from '../level/bossLevel';
 import { createCh101Level } from '../level/ch101Level';
+import { createCh201Level } from '../level/ch201Level';
+import { createCh202Level } from '../level/ch202Level';
+import { createCh203Level } from '../level/ch203Level';
 import { createSwingLevel } from '../level/swingLevel';
 import type { LevelData } from '../level/types';
 
-export type StageId = 'ch1-01' | 'ch1-02' | 'ch1-03';
+export type ChapterId = 'ch1' | 'ch2';
+export type StageId =
+  | 'ch1-01'
+  | 'ch1-02'
+  | 'ch1-03'
+  | 'ch2-01'
+  | 'ch2-02'
+  | 'ch2-03';
 export type StageKind = 'combat' | 'swing' | 'boss';
-export type StageTheme = 'ruins' | 'canopy' | 'core';
+export type StageTheme = 'ruins' | 'canopy' | 'core' | 'surface' | 'steel';
 
 export interface StageDef {
   id: StageId;
-  /** Zero-based order inside the chapter. */
+  /** Zero-based order inside its chapter. */
   index: number;
-  chapterId: 'ch1';
+  chapterId: ChapterId;
   chapterLabel: string;
   /** Short campaign display name (used by stage select / save summaries). */
   name: string;
@@ -21,12 +31,24 @@ export interface StageDef {
   createLevel(): LevelData;
 }
 
+export interface ChapterDef {
+  id: ChapterId;
+  /** Zero-based order across the campaign. */
+  index: number;
+  label: string;
+  /** Overlay headline when the final stage of this chapter is cleared. */
+  clearTitle: string;
+  stages: readonly StageDef[];
+}
+
 export const CHAPTER1_LABEL = '챕터 1 — 이끼에 잠식된 폐허';
+export const CHAPTER2_LABEL = '챕터 2 — 지상 공사장';
 
 /**
- * Chapter 1 stage order. Stage 1 is the expanded ruins corridor (hook-less
- * opening + hook tutorial + legacy combat room), stage 2 is the sewer swing
- * course, stage 3 is the Moss Guardian boss arena.
+ * Chapter 1 stage order:
+ *   1. expanded ruins corridor (hook-less opening + hook tutorial + legacy combat room)
+ *   2. sewer swing course
+ *   3. Moss Guardian boss arena
  */
 export const CHAPTER1_STAGES: readonly StageDef[] = Object.freeze([
   {
@@ -64,6 +86,71 @@ export const CHAPTER1_STAGES: readonly StageDef[] = Object.freeze([
   },
 ]);
 
+/**
+ * Chapter 2 stage order (surface construction site):
+ *   1. halted construction yard (surface swing / exploration)
+ *   2. steel-frame ascent (vertical combat / drones / turrets)
+ *   3. steel supervisor boss arena
+ */
+export const CHAPTER2_STAGES: readonly StageDef[] = Object.freeze([
+  {
+    id: 'ch2-01',
+    index: 0,
+    chapterId: 'ch2',
+    chapterLabel: CHAPTER2_LABEL,
+    name: 'CH.2-01 멈춘 공사장',
+    subtitle: '지상 — 멈춰 버린 철골과 크레인',
+    kind: 'swing',
+    theme: 'surface',
+    createLevel: createCh201Level,
+  },
+  {
+    id: 'ch2-02',
+    index: 1,
+    chapterId: 'ch2',
+    chapterLabel: CHAPTER2_LABEL,
+    name: 'CH.2-02 철골 상승',
+    subtitle: '경비 드론 · 포탑 · 수직 철골',
+    kind: 'combat',
+    theme: 'steel',
+    createLevel: createCh202Level,
+  },
+  {
+    id: 'ch2-03',
+    index: 2,
+    chapterId: 'ch2',
+    chapterLabel: CHAPTER2_LABEL,
+    name: 'CH.2-03 감독기계의 자리',
+    subtitle: '보스 — 철골 감독기계',
+    kind: 'boss',
+    theme: 'steel',
+    createLevel: createCh203Level,
+  },
+]);
+
+/** Ordered chapters; progression/unlock order is the flattened stage order. */
+export const CHAPTERS: readonly ChapterDef[] = Object.freeze([
+  {
+    id: 'ch1',
+    index: 0,
+    label: CHAPTER1_LABEL,
+    clearTitle: '챕터 1 클리어!',
+    stages: CHAPTER1_STAGES,
+  },
+  {
+    id: 'ch2',
+    index: 1,
+    label: CHAPTER2_LABEL,
+    clearTitle: '챕터 2 클리어!',
+    stages: CHAPTER2_STAGES,
+  },
+]);
+
+/** Every campaign stage in play order (chapter by chapter). */
+export const ALL_STAGES: readonly StageDef[] = Object.freeze(
+  CHAPTERS.flatMap((chapter) => chapter.stages),
+);
+
 /** 'ch1-02' -> 'CH.1-02' for compact HUD labels. */
 export function formatStageCode(id: string): string {
   return id.replace(/^ch/i, 'CH.').toUpperCase();
@@ -71,30 +158,65 @@ export function formatStageCode(id: string): string {
 
 export function getStageDef(id: string | null | undefined): StageDef | undefined {
   if (!id) return undefined;
-  return CHAPTER1_STAGES.find((stage) => stage.id === id);
+  return ALL_STAGES.find((stage) => stage.id === id);
 }
 
+export function getChapterDef(id: string | null | undefined): ChapterDef | undefined {
+  if (!id) return undefined;
+  return CHAPTERS.find((chapter) => chapter.id === id);
+}
+
+export function getChapterIndex(id: string | null | undefined): number {
+  return CHAPTERS.findIndex((chapter) => chapter.id === id);
+}
+
+/** Next chapter in campaign order, or null after the last available chapter. */
+export function getNextChapterId(id: string): ChapterId | null {
+  const index = getChapterIndex(id);
+  if (index < 0) return null;
+  return CHAPTERS[index + 1]?.id ?? null;
+}
+
+/**
+ * Next stage inside the same chapter (used for the stage-clear overlay and
+ * auto-advance). Returns null after a chapter's final stage.
+ */
 export function getNextStageId(id: StageId): StageId | null {
   const stage = getStageDef(id);
   if (!stage) return null;
-  return CHAPTER1_STAGES[stage.index + 1]?.id ?? null;
+  const chapter = getChapterDef(stage.chapterId);
+  return chapter?.stages[stage.index + 1]?.id ?? null;
 }
 
-/** First stage is always open; later stages unlock once every earlier stage is cleared. */
+/**
+ * Campaign unlock rule: the first stage is always open and each following
+ * stage unlocks once every earlier stage in campaign order is cleared.
+ * Chapter 2 therefore opens after clearing chapter 1 in full.
+ */
 export function isStageUnlocked(id: StageId, clearedStages: readonly string[]): boolean {
-  const stage = getStageDef(id);
-  if (!stage) return false;
-  for (let i = 0; i < stage.index; i += 1) {
-    if (!clearedStages.includes(CHAPTER1_STAGES[i]!.id)) return false;
+  const targetIndex = ALL_STAGES.findIndex((stage) => stage.id === id);
+  if (targetIndex < 0) return false;
+  for (let i = 0; i < targetIndex; i += 1) {
+    if (!clearedStages.includes(ALL_STAGES[i]!.id)) return false;
   }
   return true;
 }
 
-/** Number of chapter 1 stages present in clearedStages (ignores unknown ids). */
-export function getClearedStageCount(clearedStages: readonly string[]): number {
+/** Number of known stages from `stages` present in clearedStages. */
+export function getClearedStageCount(
+  clearedStages: readonly string[],
+  stages: readonly StageDef[] = ALL_STAGES,
+): number {
   let count = 0;
-  for (const stage of CHAPTER1_STAGES) {
+  for (const stage of stages) {
     if (clearedStages.includes(stage.id)) count += 1;
   }
   return count;
+}
+
+/** True when every stage of the chapter is present in clearedStages. */
+export function isChapterCleared(chapterId: string | null | undefined, clearedStages: readonly string[]): boolean {
+  const chapter = getChapterDef(chapterId);
+  if (!chapter || chapter.stages.length === 0) return false;
+  return chapter.stages.every((stage) => clearedStages.includes(stage.id));
 }

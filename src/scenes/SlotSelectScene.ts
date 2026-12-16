@@ -6,7 +6,7 @@ import { formatPlayTime } from '../core/save/format';
 import type { SaveService } from '../core/save/SaveService';
 import { MAX_SLOTS, type SaveSlotData } from '../core/save/types';
 import { getServices } from '../core/services';
-import { CHAPTER1_STAGES, getClearedStageCount, getStageDef } from '../gameplay/campaign/stages';
+import { ALL_STAGES, getClearedStageCount, getStageDef } from '../gameplay/campaign/stages';
 import { createRuinsBackdrop } from '../ui/backdrop';
 import { drawCardFrame } from '../ui/card';
 import { css, palette } from '../ui/palette';
@@ -31,7 +31,7 @@ const CONTEXT_Y = 200;
 const SHORTCUT_Y = 214;
 const FOOTER_Y = 250;
 const TOAST_Y = 239;
-const SLOT_SUBTITLE = '챕터 1 · 이끼에 잠식된 폐허';
+const SLOT_SUBTITLE = '챕터 1~2 · 폐허에서 공사장까지';
 
 interface SlotCardView {
   arrow: Phaser.GameObjects.Text;
@@ -329,10 +329,10 @@ export class SlotSelectScene extends Phaser.Scene {
       card.note.setAlpha(textAlpha);
 
       if (data) {
-        const cleared = getClearedStageCount(data.progress.clearedStages);
+        const cleared = getClearedStageCount(data.progress.clearedStages, ALL_STAGES);
         card.title.setText(stageLabelOf(data));
         card.summary.setText(
-          `클리어 ${cleared}/${CHAPTER1_STAGES.length} · 플레이 ${formatPlayTime(data.playTimeMs)}`,
+          `클리어 ${cleared}/${ALL_STAGES.length} · 플레이 ${formatPlayTime(data.playTimeMs)}`,
         );
         card.date.setText(formatUpdatedAt(data.updatedAt));
         card.note.setText(data.progress.checkpointId !== null ? '* 체크포인트 저장됨' : '');
@@ -413,19 +413,19 @@ export class SlotSelectScene extends Phaser.Scene {
 
     this.confirmKind = kind;
     this.confirmSlot = slot;
-    const cleared = getClearedStageCount(data.progress.clearedStages);
+    const cleared = getClearedStageCount(data.progress.clearedStages, ALL_STAGES);
     const label = stageLabelOf(data);
 
     if (kind === 'overwrite') {
       this.confirmTitle?.setText(`슬롯 ${slot}을(를) 덮어쓸까요?`);
       this.confirmSummary?.setText(
-        `${label}\n클리어 ${cleared}/${CHAPTER1_STAGES.length} · 플레이 ${formatPlayTime(data.playTimeMs)}`,
+        `${label}\n클리어 ${cleared}/${ALL_STAGES.length} · 플레이 ${formatPlayTime(data.playTimeMs)}`,
       );
       this.confirmHint?.setText('Enter/A 덮어쓰기 · Esc/B 취소');
     } else {
       this.confirmTitle?.setText(`슬롯 ${slot}을(를) 삭제할까요?`);
       this.confirmSummary?.setText(
-        `이 작업은 되돌릴 수 없습니다.\n${label} · 클리어 ${cleared}/${CHAPTER1_STAGES.length}`,
+        `이 작업은 되돌릴 수 없습니다.\n${label} · 클리어 ${cleared}/${ALL_STAGES.length}`,
       );
       this.confirmHint?.setText('Enter/A 삭제 · Esc/B 취소');
     }

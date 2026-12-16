@@ -77,7 +77,7 @@ export type PlayerState =
 
 export interface ProjectileSnapshot {
   id: number;
-  kind: 'spore' | 'shockwave';
+  kind: 'spore' | 'shockwave' | 'bolt';
   x: number;
   y: number;
   vx: number;
@@ -122,6 +122,7 @@ export type SimEvent =
   | { type: 'playerDied' }
   | { type: 'projectileBurst'; x: number; y: number; hitPlayer: boolean }
   | { type: 'hookPickup'; x: number; y: number; objective: string | null }
+  | { type: 'lore'; id: string; kind: 'sign' | 'log'; text: string; x: number; y: number }
   | {
       type: 'breakableBroken';
       /** Tile coordinates destroyed by this hit, in scan order. */

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SaveService } from '../src/core/save/SaveService';
 import { createCh101Level } from '../src/gameplay/level/ch101Level';
+import { createCh203Level } from '../src/gameplay/level/ch203Level';
 import { createCombatLevel } from '../src/gameplay/level/combatLevel';
 import {
   enterStage,
@@ -165,8 +166,81 @@ describe('campaign progress helpers', () => {
       chapterComplete: true,
       clearedCount: 3,
     });
-    expect(slot.progress.stageId).toBe('ch1-03');
+    // Clearing the final chapter-1 stage points saved progress at chapter 2.
+    expect(slot.progress.chapterId).toBe('ch2');
+    expect(slot.progress.stageId).toBe('ch2-01');
     expect(slot.progress.checkpointId).toBeNull();
     expect(slot.progress.clearedStages).toEqual(['ch1-01', 'ch1-02', 'ch1-03']);
+
+    const fourth = recordStageClear(slot, 'ch2-01');
+    expect(fourth).toEqual({
+      firstClear: true,
+      nextStageId: 'ch2-02',
+      chapterComplete: false,
+      clearedCount: 1,
+    });
+    expect(slot.progress.chapterId).toBe('ch2');
+    expect(slot.progress.stageId).toBe('ch2-02');
+
+    const fifth = recordStageClear(slot, 'ch2-02');
+    expect(fifth).toEqual({
+      firstClear: true,
+      nextStageId: 'ch2-03',
+      chapterComplete: false,
+      clearedCount: 2,
+    });
+    expect(slot.progress.stageId).toBe('ch2-03');
+
+    const sixth = recordStageClear(slot, 'ch2-03');
+    expect(sixth).toEqual({
+      firstClear: true,
+      nextStageId: null,
+      chapterComplete: true,
+      clearedCount: 3,
+    });
+    // No chapter follows chapter 2 yet: the saved pointer stays on its last stage.
+    expect(slot.progress.chapterId).toBe('ch2');
+    expect(slot.progress.stageId).toBe('ch2-03');
+    expect(slot.progress.checkpointId).toBeNull();
+    expect(slot.progress.clearedStages).toEqual([
+      'ch1-01',
+      'ch1-02',
+      'ch1-03',
+      'ch2-01',
+      'ch2-02',
+      'ch2-03',
+    ]);
+  });
+
+  it('resumes chapter 2 stages/checkpoints and rejects locked chapter 2 requests early', () => {
+    const slot = newSlot();
+    const ch2 = createCh203Level();
+    // Chapter 2 is locked before chapter 1 is cleared.
+    expect(resolveStageId('ch2-01', slot)).toBe('ch1-01');
+
+    slot.progress.clearedStages = ['ch1-01', 'ch1-02', 'ch1-03', 'ch2-01', 'ch2-02'];
+    slot.progress.chapterId = 'ch2';
+    slot.progress.stageId = 'ch2-03';
+    slot.progress.checkpointId = 'cp-boss';
+
+    const entry = enterStage(slot, 'ch2-03', ch2);
+    expect(entry).toEqual({
+      stageId: 'ch2-03',
+      checkpointIndex: 1,
+      checkpointId: 'cp-boss',
+    });
+    expect(slot.progress.chapterId).toBe('ch2');
+    expect(slot.progress.stageId).toBe('ch2-03');
+    expect(slot.progress.checkpointId).toBe('cp-boss');
+
+    recordCheckpoint(slot, 'ch2-01', 'cp1');
+    expect(slot.progress.chapterId).toBe('ch2');
+    expect(slot.progress.stageId).toBe('ch2-01');
+    expect(slot.progress.checkpointId).toBe('cp1');
+
+    expect(resolveStageId('ch2-02', slot)).toBe('ch2-02');
+    expect(resolveStageId('ch2-03', slot)).toBe('ch2-03');
+    // Invalid saved stages still fall back to the requested/unlocked or first stage.
+    expect(resolveStageId(undefined, { progress: { ...slot.progress } })).toBe('ch2-01');
   });
 });

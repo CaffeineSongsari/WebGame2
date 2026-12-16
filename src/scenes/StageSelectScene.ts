@@ -7,12 +7,16 @@ import type { SaveService } from '../core/save/SaveService';
 import { MAX_SLOTS, type SaveSlotData } from '../core/save/types';
 import { getServices } from '../core/services';
 import {
+  ALL_STAGES,
   CHAPTER1_LABEL,
-  CHAPTER1_STAGES,
+  CHAPTERS,
+  getChapterIndex,
   getClearedStageCount,
   getNextStageId,
   getStageDef,
+  isChapterCleared,
   isStageUnlocked,
+  type ChapterDef,
   type StageDef,
   type StageKind,
   type StageTheme,
@@ -25,7 +29,6 @@ import { addDimOverlay, addStorageNotice, drawPanel } from '../ui/panel';
 import { pixelTextStyle } from '../ui/text';
 import { Toast } from '../ui/Toast';
 
-const STAGE_COUNT = CHAPTER1_STAGES.length;
 const CARD_X = 32;
 const CARD_Y = 64;
 const CARD_W = 132;
@@ -33,7 +36,8 @@ const CARD_H = 126;
 const CARD_GAP = 10;
 const CARD_PAD_X = 10;
 const CARD_INNER_W = CARD_W - CARD_PAD_X * 2;
-const ROW_RIGHT = CARD_X + STAGE_COUNT * CARD_W + Math.max(0, STAGE_COUNT - 1) * CARD_GAP;
+const PAGE_LEFT = CARD_X;
+const PAGE_RIGHT = GAME_WIDTH - CARD_X;
 const DETAIL_Y = 196;
 const TOAST_Y = 228;
 const FOOTER_Y = 250;
@@ -45,7 +49,13 @@ const KIND_COLOR: Record<StageKind, number> = {
   swing: palette.cyan,
   boss: palette.amber,
 };
-const THEME_LABEL: Record<StageTheme, string> = { ruins: '폐허', canopy: '수관', core: '코어' };
+const THEME_LABEL: Record<StageTheme, string> = {
+  ruins: '폐허',
+  canopy: '수관',
+  core: '코어',
+  surface: '지상',
+  steel: '철골',
+};
 
 interface StageCardView {
   code: Phaser.GameObjects.Text;
@@ -78,10 +88,18 @@ function rewardLabelOf(stage: StageDef): string {
   return next ? `${stageCodeOf(next)} 해금` : '다음 스테이지 해금';
 }
 
+function stageRowLayout(count: number): { startX: number; rowWidth: number; rowRight: number } {
+  const rowWidth = count * CARD_W + Math.max(0, count - 1) * CARD_GAP;
+  const startX = Math.round((GAME_WIDTH - rowWidth) / 2);
+  return { startX, rowWidth, rowRight: startX + rowWidth };
+}
+
 /**
- * Chapter 1 stage select.
+ * Campaign stage select (chapter pages).
  *
  * init data: `{ slotId?: number }` (default 1, clamped to 1..3).
+ * Left/Right selects an unlocked stage card; Up/Down switches chapters
+ * (mouse users can click the ◀ / ▶ pager at the chapter line).
  * Confirm on an unlocked stage starts `Stage` with `{ slotId, stageId }`;
  * Back (or the `타이틀로` item when the slot is missing) starts `Title`.
  */
@@ -94,6 +112,7 @@ export class StageSelectScene extends Phaser.Scene {
   private saveData: SaveSlotData | null = null;
   private missing = false;
   private exiting = false;
+  private chapterIndex = 0;
   private selected = 0;
   private unlocked: boolean[] = [];
 
@@ -101,7 +120,11 @@ export class StageSelectScene extends Phaser.Scene {
   private toast: Toast | null = null;
   private cardLayer: Phaser.GameObjects.Graphics | null = null;
   private cards: StageCardView[] = [];
+  private cardObjects: Phaser.GameObjects.GameObject[] = [];
   private detailText: Phaser.GameObjects.Text | null = null;
+  private chapterHeaderText: Phaser.GameObjects.Text | null = null;
+  private chapterNoteText: Phaser.GameObjects.Text | null = null;
+  private chapterPagerText: Phaser.GameObjects.Text | null = null;
 
   constructor() {
     super('StageSelect');
@@ -114,13 +137,18 @@ export class StageSelectScene extends Phaser.Scene {
     this.saveData = null;
     this.missing = false;
     this.exiting = false;
+    this.chapterIndex = 0;
     this.selected = 0;
     this.unlocked = [];
     this.menu = null;
     this.toast = null;
     this.cardLayer = null;
     this.cards = [];
+    this.cardObjects = [];
     this.detailText = null;
+    this.chapterHeaderText = null;
+    this.chapterNoteText = null;
+    this.chapterPagerText = null;
   }
 
   create(): void {
@@ -133,6 +161,7 @@ export class StageSelectScene extends Phaser.Scene {
     this.menu = null;
     this.toast = null;
     this.cards = [];
+    this.cardObjects = [];
 
     createRuinsBackdrop(this);
     addDimOverlay(this, 0.56);
@@ -174,9 +203,10 @@ export class StageSelectScene extends Phaser.Scene {
       (this.controls.wasPressed('moveRight') ? 1 : 0) - (this.controls.wasPressed('moveLeft') ? 1 : 0);
     const vertical =
       (this.controls.wasPressed('moveDown') ? 1 : 0) - (this.controls.wasPressed('moveUp') ? 1 : 0);
-    const delta = horizontal !== 0 ? horizontal : vertical;
-    if (delta !== 0) {
-      this.moveSelection(delta);
+    if (vertical !== 0) {
+      this.switchChapter(vertical);
+    } else if (horizontal !== 0) {
+      this.moveSelection(horizontal);
     }
 
     if (this.controls.wasPressed('confirm')) {
@@ -232,28 +262,79 @@ export class StageSelectScene extends Phaser.Scene {
 
   private buildStageSelect(data: SaveSlotData, version: string): void {
     const clearedStages = data.progress.clearedStages;
-    this.unlocked = CHAPTER1_STAGES.map((stage) => isStageUnlocked(stage.id, clearedStages));
-    this.selected = this.pickInitialStage(data, clearedStages);
-    const clearedCount = getClearedStageCount(clearedStages);
+    const savedStage = getStageDef(data.progress.stageId);
+    const savedChapterIndex = getChapterIndex(data.progress.chapterId);
+    const stageChapterIndex = getChapterIndex(savedStage?.chapterId);
+    this.chapterIndex =
+      savedChapterIndex >= 0
+        ? savedChapterIndex
+        : stageChapterIndex >= 0
+          ? stageChapterIndex
+          : 0;
+    if (this.chapterIndex >= CHAPTERS.length) this.chapterIndex = 0;
+    // Legacy saves cleared a chapter's final stage before chapter pointers
+    // advanced automatically: open the newly unlocked next chapter directly.
+    const savedChapter = CHAPTERS[this.chapterIndex]!;
+    if (
+      savedStage &&
+      savedStage.chapterId === savedChapter.id &&
+      savedStage.index === savedChapter.stages.length - 1 &&
+      isChapterCleared(savedChapter.id, clearedStages)
+    ) {
+      const nextChapter = CHAPTERS[this.chapterIndex + 1];
+      if (nextChapter && isStageUnlocked(nextChapter.stages[0]!.id, clearedStages)) {
+        this.chapterIndex += 1;
+      }
+    }
+
+    const totalCleared = getClearedStageCount(clearedStages, ALL_STAGES);
 
     this.add.text(CARD_X, 14, '스테이지 선택', pixelTextStyle(22, palette.paper, { fontStyle: 'bold' }));
     this.add
       .text(
-        ROW_RIGHT,
+        PAGE_RIGHT,
         22,
-        `슬롯 ${this.slotId} · 클리어 ${clearedCount}/${STAGE_COUNT} · 플레이 ${formatPlayTime(data.playTimeMs)}`,
+        `슬롯 ${this.slotId} · 클리어 ${totalCleared}/${ALL_STAGES.length} · 플레이 ${formatPlayTime(data.playTimeMs)}`,
         pixelTextStyle(11, palette.paperDim),
       )
       .setOrigin(1, 0);
-    this.add.text(CARD_X, 44, CHAPTER1_LABEL, pixelTextStyle(11, palette.paperDim));
-    if (clearedCount >= STAGE_COUNT && STAGE_COUNT > 0) {
-      this.add
-        .text(ROW_RIGHT, 44, '챕터 클리어!', pixelTextStyle(11, palette.amber, { fontStyle: 'bold' }))
-        .setOrigin(1, 0);
-    }
+
+    this.chapterHeaderText = this.add.text(
+      PAGE_LEFT,
+      44,
+      CHAPTERS[this.chapterIndex]!.label,
+      pixelTextStyle(11, palette.cyan),
+    );
+    this.chapterNoteText = this.add
+      .text(PAGE_RIGHT - 84, 44, '', pixelTextStyle(11, palette.amber, { fontStyle: 'bold' }))
+      .setOrigin(1, 0);
+
+    // Chapter pager (keyboard/gamepad Up/Down or mouse click on the arrows).
+    const pagerY = 44;
+    this.add.text(PAGE_RIGHT - 62, pagerY, '◀', pixelTextStyle(11, palette.paperDim));
+    this.chapterPagerText = this.add
+      .text(PAGE_RIGHT - 36, pagerY, '', pixelTextStyle(11, palette.paperDim))
+      .setOrigin(0.5, 0);
+    this.add
+      .text(PAGE_RIGHT, pagerY, '▶', pixelTextStyle(11, palette.paperDim))
+      .setOrigin(1, 0);
+    const prevZone = this.add
+      .zone(PAGE_RIGHT - 68, 40, 22, 20)
+      .setOrigin(0, 0)
+      .setInteractive({ useHandCursor: true });
+    const nextZone = this.add
+      .zone(PAGE_RIGHT - 18, 40, 22, 20)
+      .setOrigin(0, 0)
+      .setInteractive({ useHandCursor: true });
+    prevZone.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      if (!pointer.rightButtonDown()) this.switchChapter(-1);
+    });
+    nextZone.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      if (!pointer.rightButtonDown()) this.switchChapter(1);
+    });
 
     this.cardLayer = this.add.graphics().setDepth(0);
-    this.buildStageCards();
+    this.buildChapterCards(data);
 
     this.detailText = this.add
       .text(GAME_WIDTH / 2, DETAIL_Y, '', pixelTextStyle(11, palette.paperDim, { align: 'center' }))
@@ -262,7 +343,7 @@ export class StageSelectScene extends Phaser.Scene {
     this.add.text(
       14,
       FOOTER_Y,
-      '←→ 선택 · Enter/A 시작 · Esc/B 타이틀',
+      '←→ 선택 · ↑↓ 챕터 · Enter/A 시작 · Esc/B 타이틀',
       pixelTextStyle(11, palette.paperMuted),
     );
     this.add
@@ -273,23 +354,26 @@ export class StageSelectScene extends Phaser.Scene {
     this.refreshCards();
   }
 
-  private pickInitialStage(data: SaveSlotData, clearedStages: readonly string[]): number {
-    const isOpen = (index: number): boolean => this.unlocked[index] === true;
-    const savedIndex = CHAPTER1_STAGES.findIndex((stage) => stage.id === data.progress.stageId);
-    if (savedIndex >= 0 && isOpen(savedIndex)) return savedIndex;
-
-    const nextIndex = CHAPTER1_STAGES.findIndex(
-      (stage, index) => isOpen(index) && !clearedStages.includes(stage.id),
-    );
-    if (nextIndex >= 0) return nextIndex;
-
-    const firstOpen = CHAPTER1_STAGES.findIndex((_stage, index) => isOpen(index));
-    return firstOpen >= 0 ? firstOpen : 0;
+  private currentChapter(): ChapterDef {
+    return CHAPTERS[this.chapterIndex] ?? CHAPTERS[0]!;
   }
 
-  private buildStageCards(): void {
-    CHAPTER1_STAGES.forEach((stage, index) => {
-      const x = CARD_X + index * (CARD_W + CARD_GAP);
+  /** Destroy the previous chapter's card objects and build the active chapter. */
+  private buildChapterCards(data: SaveSlotData): void {
+    for (const object of this.cardObjects) object.destroy();
+    this.cardObjects = [];
+    this.cards = [];
+    this.cardLayer?.clear();
+
+    const clearedStages = data.progress.clearedStages;
+    const chapter = this.currentChapter();
+    const stages = chapter.stages;
+    this.unlocked = stages.map((stage) => isStageUnlocked(stage.id, clearedStages));
+    this.selected = this.pickInitialStage(data, clearedStages, stages);
+
+    const layout = stageRowLayout(stages.length);
+    stages.forEach((stage, index) => {
+      const x = layout.startX + index * (CARD_W + CARD_GAP);
       const textX = x + CARD_PAD_X;
       const unlocked = this.unlocked[index] === true;
 
@@ -352,8 +436,27 @@ export class StageSelectScene extends Phaser.Scene {
         this.startSelectedStage();
       });
 
+      this.cardObjects.push(code, kind, name, subtitle, status, note, zone);
       this.cards.push({ code, kind, name, subtitle, status, note });
     });
+  }
+
+  private pickInitialStage(
+    data: SaveSlotData,
+    clearedStages: readonly string[],
+    stages: readonly StageDef[],
+  ): number {
+    const isOpen = (index: number): boolean => this.unlocked[index] === true;
+    const savedIndex = stages.findIndex((stage) => stage.id === data.progress.stageId);
+    if (savedIndex >= 0 && isOpen(savedIndex)) return savedIndex;
+
+    const nextIndex = stages.findIndex(
+      (stage, index) => isOpen(index) && !clearedStages.includes(stage.id),
+    );
+    if (nextIndex >= 0) return nextIndex;
+
+    const firstOpen = stages.findIndex((_stage, index) => isOpen(index));
+    return firstOpen >= 0 ? firstOpen : 0;
   }
 
   private refreshCards(): void {
@@ -364,12 +467,26 @@ export class StageSelectScene extends Phaser.Scene {
 
     const clearedStages = data.progress.clearedStages;
     const currentStageId = data.progress.stageId;
+    const chapter = this.currentChapter();
+    const stages = chapter.stages;
+    this.unlocked = stages.map((stage) => isStageUnlocked(stage.id, clearedStages));
 
-    CHAPTER1_STAGES.forEach((stage, index) => {
+    const chapterCleared = isChapterCleared(chapter.id, clearedStages);
+    const anyUnlocked = this.unlocked.some((open) => open);
+    this.chapterHeaderText?.setText(chapter.label);
+    this.chapterPagerText?.setText(`${this.chapterIndex + 1}/${CHAPTERS.length}`);
+    if (this.chapterNoteText) {
+      this.chapterNoteText
+        .setText(chapterCleared ? '챕터 클리어!' : anyUnlocked ? '' : '잠김')
+        .setColor(css(chapterCleared ? palette.amber : palette.paperMuted));
+    }
+
+    const layout = stageRowLayout(stages.length);
+    stages.forEach((stage, index) => {
       const card = this.cards[index];
       if (!card) return;
 
-      const x = CARD_X + index * (CARD_W + CARD_GAP);
+      const x = layout.startX + index * (CARD_W + CARD_GAP);
       const unlocked = this.unlocked[index] === true;
       const cleared = clearedStages.includes(stage.id);
       const isCurrent = currentStageId === stage.id;
@@ -402,7 +519,7 @@ export class StageSelectScene extends Phaser.Scene {
       }
     });
 
-    const selectedStage = CHAPTER1_STAGES[this.selected];
+    const selectedStage = stages[this.selected];
     if (this.detailText && selectedStage) {
       const selectedUnlocked = this.unlocked[this.selected] === true;
       this.detailText.setText(this.detailLineFor(selectedStage, selectedUnlocked));
@@ -411,17 +528,20 @@ export class StageSelectScene extends Phaser.Scene {
   }
 
   private detailLineFor(stage: StageDef, unlocked: boolean): string {
-    if (!unlocked) return '잠김 — 이전 스테이지를 클리어하면 해금됩니다';
+    if (!unlocked) {
+      return '잠김 — 이전 스테이지를 클리어하면 해금됩니다';
+    }
     return `${stage.name} · ${KIND_LABEL[stage.kind]} · 테마 ${THEME_LABEL[stage.theme]} · 보상: ${rewardLabelOf(stage)}`;
   }
 
   // --- actions ------------------------------------------------------------
 
   private moveSelection(delta: number): void {
-    if (STAGE_COUNT === 0) return;
+    const count = this.currentChapter().stages.length;
+    if (count === 0) return;
     const step = delta > 0 ? 1 : -1;
-    for (let offset = 1; offset <= STAGE_COUNT; offset += 1) {
-      const next = (((this.selected + step * offset) % STAGE_COUNT) + STAGE_COUNT) % STAGE_COUNT;
+    for (let offset = 1; offset <= count; offset += 1) {
+      const next = (((this.selected + step * offset) % count) + count) % count;
       if (this.unlocked[next] === true) {
         if (next !== this.selected) this.selectStage(next, true);
         return;
@@ -431,7 +551,8 @@ export class StageSelectScene extends Phaser.Scene {
 
   private selectStage(index: number, withSound: boolean): void {
     if (this.exiting) return;
-    if (index < 0 || index >= STAGE_COUNT) return;
+    const count = this.currentChapter().stages.length;
+    if (index < 0 || index >= count) return;
     if (this.unlocked[index] !== true) return;
     if (index === this.selected) return;
     this.selected = index;
@@ -439,10 +560,26 @@ export class StageSelectScene extends Phaser.Scene {
     this.refreshCards();
   }
 
+  private switchChapter(delta: number): void {
+    if (this.exiting || CHAPTERS.length <= 1) return;
+    const next = (((this.chapterIndex + delta) % CHAPTERS.length) + CHAPTERS.length) % CHAPTERS.length;
+    if (next === this.chapterIndex) return;
+    this.audio.play('uiMove');
+    this.chapterIndex = next;
+    if (this.saveData) {
+      this.buildChapterCards(this.saveData);
+      this.refreshCards();
+    }
+  }
+
   private startSelectedStage(): void {
     if (this.exiting || this.missing) return;
-    const stage = CHAPTER1_STAGES[this.selected];
-    if (!stage || this.unlocked[this.selected] !== true) return;
+    const stage = this.currentChapter().stages[this.selected];
+    if (!stage) return;
+    if (this.unlocked[this.selected] !== true) {
+      this.denyLocked();
+      return;
+    }
     this.audio.play('uiConfirm');
     this.exiting = true;
     this.scene.start('Stage', { slotId: this.slotId, stageId: stage.id });

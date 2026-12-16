@@ -1,7 +1,7 @@
 {
   "name": "webgame2",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.5.0",
   "type": "module",
   "description": "이끼에 잠식된 폐허를 누비는 횡스크롤 스윙 액션 플랫포머 (가제)",
   "scripts": {

@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ALL_STAGES,
   CHAPTER1_LABEL,
   CHAPTER1_STAGES,
+  CHAPTER2_LABEL,
+  CHAPTER2_STAGES,
+  CHAPTERS,
+  getChapterDef,
+  getChapterIndex,
   getClearedStageCount,
+  getNextChapterId,
   getNextStageId,
   getStageDef,
+  isChapterCleared,
   isStageUnlocked,
 } from '../src/gameplay/campaign/stages';
 
@@ -78,11 +86,101 @@ describe('chapter 1 campaign registry', () => {
     expect(isStageUnlocked('ch1-03', ['ch1-01', 'ch1-02', 'ch1-03'])).toBe(true);
   });
 
-  it('counts only known chapter 1 stages as cleared', () => {
+  it('counts only known campaign stages as cleared', () => {
     expect(getClearedStageCount([])).toBe(0);
     expect(getClearedStageCount(['ch1-01'])).toBe(1);
-    expect(getClearedStageCount(['ch1-01', 'ch2-01', 'ch1-03'])).toBe(2);
+    expect(getClearedStageCount(['ch1-01', 'ch2-01', 'ch1-03'])).toBe(3);
     expect(getClearedStageCount(['ch1-01', 'ch1-02', 'ch1-03'])).toBe(3);
     expect(getClearedStageCount(['bogus'])).toBe(0);
+    // Optional stage list scopes the count to a chapter.
+    expect(getClearedStageCount(['ch1-01', 'ch2-01', 'ch1-03'], CHAPTER1_STAGES)).toBe(2);
+    expect(getClearedStageCount(['ch1-01', 'ch2-01', 'ch1-03'], CHAPTER2_STAGES)).toBe(1);
+  });
+});
+
+describe('chapter 2 campaign registry', () => {
+  it('defines the surface construction chapter after chapter 1', () => {
+    expect(CHAPTERS.map((c) => c.id)).toEqual(['ch1', 'ch2']);
+    expect(CHAPTERS.map((c) => c.index)).toEqual([0, 1]);
+    expect(CHAPTER2_LABEL).toBe('챕터 2 — 지상 공사장');
+    expect(CHAPTERS[1]!.label).toBe(CHAPTER2_LABEL);
+    expect(CHAPTERS[1]!.clearTitle).toBe('챕터 2 클리어!');
+    expect(CHAPTER1_STAGES).toHaveLength(3);
+    expect(CHAPTER2_STAGES).toHaveLength(3);
+    expect(ALL_STAGES.map((s) => s.id)).toEqual([
+      'ch1-01',
+      'ch1-02',
+      'ch1-03',
+      'ch2-01',
+      'ch2-02',
+      'ch2-03',
+    ]);
+    expect(CHAPTER2_STAGES.map((s) => s.id)).toEqual(['ch2-01', 'ch2-02', 'ch2-03']);
+    expect(CHAPTER2_STAGES.map((s) => s.index)).toEqual([0, 1, 2]);
+    expect(CHAPTER2_STAGES.map((s) => s.chapterId)).toEqual(['ch2', 'ch2', 'ch2']);
+    expect(CHAPTER2_STAGES.map((s) => s.kind)).toEqual(['swing', 'combat', 'boss']);
+    expect(CHAPTER2_STAGES.map((s) => s.theme)).toEqual(['surface', 'steel', 'steel']);
+    for (const stage of CHAPTER2_STAGES) {
+      expect(stage.chapterLabel).toBe(CHAPTER2_LABEL);
+      expect(stage.name.startsWith('CH.2-')).toBe(true);
+      expect(stage.subtitle.length).toBeGreaterThan(0);
+    }
+    expect(new Set(ALL_STAGES.map((s) => s.name)).size).toBe(6);
+  });
+
+  it('creates fresh chapter 2 level data with the expected metadata', () => {
+    const levels = CHAPTER2_STAGES.map((s) => s.createLevel());
+    const again = CHAPTER2_STAGES.map((s) => s.createLevel());
+    for (let i = 0; i < levels.length; i += 1) {
+      const level = levels[i]!;
+      expect(level.id).toBe(CHAPTER2_STAGES[i]!.id);
+      expect(level.name).toBe(CHAPTER2_STAGES[i]!.name);
+      expect(level.hookPickup).toBeUndefined();
+      expect(level).not.toBe(again[i]);
+      expect(level.grid).not.toBe(again[i]!.grid);
+      expect(level.widthPx).toBe(level.grid.cols * 16);
+      expect(level.heightPx).toBe(level.grid.rows * 16);
+    }
+    expect(levels[0]!.boss).toBeUndefined();
+    expect(levels[1]!.boss).toBeUndefined();
+    expect(levels[2]!.boss).toBeDefined();
+    expect(levels[2]!.boss?.kind).toBe('steelSupervisor');
+    expect(levels[2]!.boss?.maxHp).toBe(30);
+  });
+
+  it('resolves chapter helpers and chapter-scoped next stages', () => {
+    expect(getChapterDef('ch1')?.index).toBe(0);
+    expect(getChapterDef('ch2')?.id).toBe('ch2');
+    expect(getChapterDef('ch9')).toBeUndefined();
+    expect(getChapterIndex('ch2')).toBe(1);
+    expect(getChapterIndex('ch9')).toBe(-1);
+    expect(getNextChapterId('ch1')).toBe('ch2');
+    expect(getNextChapterId('ch2')).toBeNull();
+
+    expect(getNextStageId('ch2-01')).toBe('ch2-02');
+    expect(getNextStageId('ch2-02')).toBe('ch2-03');
+    expect(getNextStageId('ch2-03')).toBeNull();
+    expect(getStageDef('ch2-02')?.chapterId).toBe('ch2');
+    expect(getStageDef('ch2-99')).toBeUndefined();
+
+    expect(isChapterCleared('ch1', ['ch1-01', 'ch1-02'])).toBe(false);
+    expect(isChapterCleared('ch1', ['ch1-01', 'ch1-02', 'ch1-03'])).toBe(true);
+    expect(isChapterCleared('ch2', ['ch1-01', 'ch1-02', 'ch1-03'])).toBe(false);
+    expect(isChapterCleared('ch2', ['ch2-01', 'ch2-02', 'ch2-03'])).toBe(true);
+    expect(isChapterCleared('ch9', ['ch1-01'])).toBe(false);
+  });
+
+  it('unlocks chapter 2 only after every chapter 1 stage is cleared', () => {
+    const ch1All = ['ch1-01', 'ch1-02', 'ch1-03'];
+    expect(isStageUnlocked('ch2-01', [])).toBe(false);
+    expect(isStageUnlocked('ch2-01', ['ch1-01', 'ch1-02'])).toBe(false);
+    expect(isStageUnlocked('ch2-01', ch1All)).toBe(true);
+    expect(isStageUnlocked('ch2-02', ch1All)).toBe(false);
+    expect(isStageUnlocked('ch2-02', [...ch1All, 'ch2-01'])).toBe(true);
+    expect(isStageUnlocked('ch2-03', [...ch1All, 'ch2-01'])).toBe(false);
+    expect(isStageUnlocked('ch2-03', [...ch1All, 'ch2-01', 'ch2-02'])).toBe(true);
+    // Out-of-order clears do not bypass earlier requirements.
+    expect(isStageUnlocked('ch2-02', ['ch2-01'])).toBe(false);
+    expect(isStageUnlocked('bogus' as never, ch1All)).toBe(false);
   });
 });

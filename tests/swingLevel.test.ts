@@ -80,6 +80,7 @@ const ENEMY_HALF_EXTENTS: Readonly<Record<EnemySpawn['type'], { halfW: number; h
   crawler: { halfW: 7, halfH: 7 },
   turret: { halfW: 8, halfH: 10 },
   moth: { halfW: 7, halfH: 6 },
+  drone: { halfW: 7, halfH: 6 },
 };
 
 /** Hazard clusters, all on the bottom row (row 31): [fromCol, toCol] inclusive. */
@@ -549,12 +550,12 @@ describe('enemies', () => {
     expect(level.enemies).toHaveLength(5);
     expect(level.enemies).toEqual(EXPECTED_ENEMIES);
 
-    const typeCounts: Record<EnemySpawn['type'], number> = { crawler: 0, turret: 0, moth: 0 };
+    const typeCounts: Record<EnemySpawn['type'], number> = { crawler: 0, turret: 0, moth: 0, drone: 0 };
     for (const spawn of SWING_LEVEL_ENEMIES) typeCounts[spawn.type] += 1;
     expect(typeCounts.crawler).toBeGreaterThanOrEqual(2);
     expect(typeCounts.turret).toBeGreaterThanOrEqual(1);
     expect(typeCounts.moth).toBeGreaterThanOrEqual(2);
-    expect(typeCounts).toEqual({ crawler: 2, turret: 1, moth: 2 });
+    expect(typeCounts).toEqual({ crawler: 2, turret: 1, moth: 2, drone: 0 });
   });
 
   it('keeps every enemy body inside empty tiles and in bounds', () => {

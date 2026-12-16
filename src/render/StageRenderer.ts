@@ -6,23 +6,26 @@ import {
   MOMENTUM_REACH_BONUS,
   MOMENTUM_WINDOW,
 } from '../gameplay/combat/attacks';
+import type { StageTheme } from '../gameplay/campaign/stages';
 import {
   BOSS_CHARGE_HITBOX_EXTRA_HALF_W,
   BOSS_CHARGE_HITBOX_OFFSET_X,
   BOSS_INTRO_TIME,
   BOSS_PHASE_SHIFT_TIME,
+  getBossDisplayName,
   type BossEntity,
 } from '../gameplay/combat/boss';
 import type { EnemyEntity } from '../gameplay/combat/enemies';
 import type { ProjectileSnapshot, SimEvent } from '../gameplay/combat/state';
 import { TileKind, type TileGrid } from '../gameplay/collision/TileGrid';
 import { PLAYER_HALF_H, PLAYER_HALF_W, TILE_SIZE } from '../gameplay/constants';
-import type { LevelData } from '../gameplay/level/types';
+import type { LevelData, LoreTrigger } from '../gameplay/level/types';
 import type { PlayerSnapshot } from '../gameplay/Simulation';
 import { css, palette } from '../ui/palette';
 import { drawPanel } from '../ui/panel';
 import { pixelTextStyle } from '../ui/text';
 import { CombatFx } from './CombatFx';
+import { drawThemeBackdrop, getThemeColors, type ThemeColors } from './themes';
 
 const COLORS = {
   background: 0x0b1418,
@@ -80,58 +83,12 @@ const COLORS = {
   bossRed: 0xff5a4a,
   bossRedHot: 0xffd6b8,
   bossEmber: 0xff7a4c,
+  // M5 construction / steel theme accents.
+  siteYellow: 0xe0a83c,
+  siteYellowHot: 0xffd36b,
+  droneRotor: 0x9fb0a5,
 } as const;
 
-interface ThemeColors {
-  background: number;
-  checkerA: number;
-  checkerB: number;
-  gridLine: number;
-  border: number;
-  tileBody: number;
-  tileInset: number;
-  tileInsetHi: number;
-  tileShade: number;
-  tileEdgeLight: number;
-  tileEdge: number;
-  tileSide: number;
-  tileRivet: number;
-}
-
-const DEFAULT_THEME: ThemeColors = {
-  background: COLORS.background,
-  checkerA: COLORS.checkerA,
-  checkerB: COLORS.checkerB,
-  gridLine: COLORS.gridLine,
-  border: COLORS.border,
-  tileBody: COLORS.tileBody,
-  tileInset: COLORS.tileInset,
-  tileInsetHi: COLORS.tileInsetHi,
-  tileShade: COLORS.tileShade,
-  tileEdgeLight: COLORS.tileEdgeLight,
-  tileEdge: COLORS.tileEdge,
-  tileSide: COLORS.tileSide,
-  tileRivet: COLORS.tileRivet,
-};
-
-/** Warm, darker "machine core" backdrop for boss arenas (same pixel style). */
-const BOSS_THEME: ThemeColors = {
-  background: 0x120f12,
-  checkerA: 0x151114,
-  checkerB: 0x181316,
-  gridLine: 0x211a1c,
-  border: 0x2e2223,
-  tileBody: 0x332a2c,
-  tileInset: 0x2b2325,
-  tileInsetHi: 0x3f3334,
-  tileShade: 0x241c1e,
-  tileEdgeLight: 0x9a8370,
-  tileEdge: 0x6e5a50,
-  tileSide: 0x51413c,
-  tileRivet: 0x4a3a36,
-};
-
-const BOSS_NAME = '이끼 수호기계';
 const BOSS_DEATH_TIME = 1.1;
 const BOSS_BAR_X = 128;
 const BOSS_BAR_Y = 238;
@@ -222,6 +179,7 @@ export class StageRenderer {
   private readonly debugText: Phaser.GameObjects.Text;
 
   private readonly theme: ThemeColors;
+  private readonly stageTheme: StageTheme;
   private readonly hudGfx: Phaser.GameObjects.Graphics;
   private readonly timerText: Phaser.GameObjects.Text;
   private readonly momentumText: Phaser.GameObjects.Text;
@@ -233,6 +191,11 @@ export class StageRenderer {
   private readonly noticeBg: Phaser.GameObjects.Rectangle;
   private readonly toastText: Phaser.GameObjects.Text;
   private toastTween: Phaser.Tweens.Tween | null = null;
+
+  // M5 environmental story panel (signs / maintenance terminals).
+  private readonly loreBg: Phaser.GameObjects.Graphics;
+  private readonly loreText: Phaser.GameObjects.Text;
+  private loreTween: Phaser.Tweens.Tween | null = null;
 
   // M4 hook-less opening UI: bottom hint swaps with hook availability and the
   // short objective line appears under the top bar once the hook is collected.
@@ -271,11 +234,17 @@ export class StageRenderer {
   // signature has no projectile parameter) to draw projectile outlines.
   private lastProjectiles: readonly ProjectileSnapshot[] = [];
 
-  constructor(scene: Phaser.Scene, level: LevelData, stageLabel: string = DEFAULT_STAGE_LABEL) {
+  constructor(
+    scene: Phaser.Scene,
+    level: LevelData,
+    stageLabel: string = DEFAULT_STAGE_LABEL,
+    theme?: StageTheme,
+  ) {
     this.scene = scene;
     this.level = level;
     this.lastNow = scene.time.now;
-    this.theme = level.boss ? BOSS_THEME : DEFAULT_THEME;
+    this.stageTheme = theme ?? (level.boss ? 'core' : 'ruins');
+    this.theme = getThemeColors(this.stageTheme);
 
     const grid = level.grid;
     for (let ty = 0; ty < grid.rows; ty += 1) {
@@ -347,7 +316,7 @@ export class StageRenderer {
       .setDepth(100)
       .setVisible(false);
     this.bossNameText = scene.add
-      .text(GAME_WIDTH / 2, 221, BOSS_NAME, pixelTextStyle(11, palette.paper))
+      .text(GAME_WIDTH / 2, 221, '', pixelTextStyle(11, palette.paper))
       .setOrigin(0.5, 0)
       .setScrollFactor(0)
       .setDepth(100)
@@ -380,6 +349,14 @@ export class StageRenderer {
       .setScrollFactor(0)
       .setDepth(105)
       .setAlpha(0);
+
+    // --- Story panel (sign / terminal line above the bottom controls hint) --
+    this.loreBg = scene.add.graphics().setScrollFactor(0).setDepth(106).setVisible(false);
+    this.loreText = scene.add
+      .text(0, 0, '', pixelTextStyle(11, palette.cyan))
+      .setScrollFactor(0)
+      .setDepth(107)
+      .setVisible(false);
 
     // --- Debug overlay (hidden by default) ----------------------------------
     this.debugGfx = scene.add.graphics().setDepth(30).setVisible(false);
@@ -439,6 +416,41 @@ export class StageRenderer {
       delay: 850,
       duration: 450,
       ease: 'Linear',
+    });
+  }
+
+  /** Show one environmental story line (signpost or maintenance terminal). */
+  showLore(text: string, kind: 'sign' | 'log' = 'log'): void {
+    this.loreTween?.stop();
+    const label = kind === 'log' ? '단말기' : '표지판';
+    const color = kind === 'log' ? palette.cyan : palette.amber;
+    this.loreText.setText(`${label} · ${text}`).setColor(css(color)).setAlpha(1).setVisible(true);
+    const width = Math.min(GAME_WIDTH - 20, Math.ceil(this.loreText.width) + 20);
+    const height = 21;
+    const x = Math.round((GAME_WIDTH - width) / 2);
+    // Boss stages reserve the bottom band for the boss HP bar.
+    const y = this.level.boss ? 160 : 214;
+    const g = this.loreBg;
+    g.clear();
+    fill(g, palette.ink, x, y, width, height, 0.94);
+    fill(g, 0x0d181d, x + 1, y + 1, width - 2, height - 2, 0.95);
+    fill(g, color, x, y, width, 1, 0.95);
+    fill(g, color, x, y + height - 1, width, 1, 0.95);
+    fill(g, color, x, y, 1, height, 0.8);
+    fill(g, color, x + width - 1, y, 1, height, 0.8);
+    fill(g, color, x + 3, y + 3, 2, 2, 0.85);
+    g.setAlpha(1).setVisible(true);
+    this.loreText.setPosition(Math.round((GAME_WIDTH - this.loreText.width) / 2), y + 4);
+    this.loreTween = this.scene.tweens.add({
+      targets: [this.loreBg, this.loreText],
+      alpha: 0,
+      delay: 4300,
+      duration: 450,
+      ease: 'Linear',
+      onComplete: () => {
+        this.loreBg.setVisible(false);
+        this.loreText.setVisible(false);
+      },
     });
   }
 
@@ -598,6 +610,44 @@ export class StageRenderer {
     fill(g, COLORS.anchorHot, cx + 7, cy - 9 + Math.round(tw * 3), 1, 1, (1 - tw) * 0.65);
   }
 
+  /** Site signpost (amber) or maintenance terminal (cyan) for a lore trigger. */
+  private drawLoreProp(
+    g: Phaser.GameObjects.Graphics,
+    trigger: LoreTrigger,
+    elapsed: number,
+  ): void {
+    const x = Math.round(trigger.x);
+    const floorY = Math.round(trigger.y + PLAYER_HALF_H);
+    const blink = Math.sin(elapsed * 5 + x * 0.07) > 0.15 ? 1 : 0.35;
+    if (trigger.kind === 'sign') {
+      // Wooden/steel site signpost slightly behind the walking line.
+      fill(g, palette.ink, x - 1, floorY - 25, 3, 25, 0.95);
+      fill(g, palette.rustDark, x - 2, floorY - 3, 5, 3, 1);
+      fill(g, palette.ink, x - 10, floorY - 30, 21, 11, 0.95);
+      fill(g, 0x5a4a2c, x - 9, floorY - 29, 19, 9, 1);
+      fill(g, COLORS.anchorFrame, x - 9, floorY - 29, 19, 1, 0.9);
+      fill(g, palette.amberDim, x - 7, floorY - 26, 11, 1, 0.9);
+      fill(g, palette.amberDim, x - 7, floorY - 23, 7, 1, 0.7);
+      fill(g, COLORS.siteYellow, x + 5, floorY - 26, 2, 2, blink);
+      fill(g, palette.rust, x - 8, floorY - 20, 3, 1, 0.7);
+    } else {
+      // Maintenance terminal pedestal with a softly glowing cyan screen.
+      fill(g, palette.ink, x - 6, floorY - 4, 13, 4, 0.95);
+      fill(g, COLORS.bossIronDark, x - 5, floorY - 3, 11, 3, 1);
+      fill(g, palette.ink, x - 3, floorY - 13, 6, 10, 1);
+      fill(g, COLORS.bossIron, x - 2, floorY - 12, 4, 8, 1);
+      fill(g, palette.ink, x - 8, floorY - 25, 16, 13, 0.95);
+      fill(g, COLORS.bossIronDark, x - 7, floorY - 24, 14, 11, 1);
+      fill(g, 0x0c2a2e, x - 5, floorY - 22, 10, 6, 1);
+      fill(g, palette.cyan, x - 4, floorY - 21, 6, 1, 0.45 + 0.4 * blink);
+      fill(g, palette.cyan, x - 4, floorY - 19, 8, 1, 0.3 + 0.3 * blink);
+      fill(g, palette.cyan, x - 4, floorY - 17, 4, 1, 0.3 + 0.3 * blink);
+      fill(g, COLORS.visor, x + 3, floorY - 21, 1, 1, blink);
+      fill(g, palette.ink, x + 4, floorY - 30, 1, 6, 0.9);
+      fill(g, palette.amber, x + 3, floorY - 31, 3, 2, 0.5 + 0.4 * blink);
+    }
+  }
+
   /** Intact mossy roots / corroded gate covering a Breakable cell. */
   private drawBreakableTile(
     g: Phaser.GameObjects.Graphics,
@@ -609,6 +659,10 @@ export class StageRenderer {
     const grid = this.level.grid;
     const x = tx * ts;
     const y = ty * ts;
+    if (this.stageTheme === 'surface' || this.stageTheme === 'steel') {
+      this.drawBreakableBarricadeTile(g, tx, ty, ts, elapsed);
+      return;
+    }
     const up = grid.tileAt(tx, ty - 1) === TileKind.Breakable;
     const down = grid.tileAt(tx, ty + 1) === TileKind.Breakable;
     const left = grid.tileAt(tx - 1, ty) === TileKind.Breakable;
@@ -653,6 +707,61 @@ export class StageRenderer {
     if (!down) fill(g, 0x0e1511, x, y + ts - 1, ts, 1, 0.95);
     if (!left) fill(g, 0x415d49, x, y, 1, ts, 0.95);
     if (!right) fill(g, 0x0e1511, x + ts - 1, y, 1, ts, 0.95);
+  }
+
+  /** Corrugated construction barricade / rusted plate covering a Breakable cell. */
+  private drawBreakableBarricadeTile(
+    g: Phaser.GameObjects.Graphics,
+    tx: number,
+    ty: number,
+    ts: number,
+    elapsed: number,
+  ): void {
+    const grid = this.level.grid;
+    const x = tx * ts;
+    const y = ty * ts;
+    const up = grid.tileAt(tx, ty - 1) === TileKind.Breakable;
+    const down = grid.tileAt(tx, ty + 1) === TileKind.Breakable;
+    const left = grid.tileAt(tx - 1, ty) === TileKind.Breakable;
+    const right = grid.tileAt(tx + 1, ty) === TileKind.Breakable;
+    const seed = (tx * 5 + ty * 11) & 3;
+
+    // Dark steel backing + corrugated sheet ridges.
+    fill(g, palette.ink, x, y, ts, ts, 0.95);
+    fill(g, 0x343d44, x + 1, y + 1, ts - 2, ts - 2, 1);
+    fill(g, 0x48545b, x + 2, y + 2, ts - 4, ts - 4, 1);
+    for (let i = 0; i < 4; i += 1) {
+      const rx = x + 3 + i * 3;
+      fill(g, 0x596970, rx, y + 2, 1, ts - 4, 0.85);
+      fill(g, 0x2a3338, rx + 1, y + 2, 1, ts - 4, 0.8);
+    }
+    // Rust bloom + mended plate patch.
+    fill(g, palette.rustDark, x + 2 + seed, y + ts - 7, 6, 4, 0.9);
+    fill(g, palette.rust, x + 3 + seed, y + ts - 7, 3, 1, 0.9);
+    fill(g, palette.rust, x + ts - 6, y + 3, 3, 2, 0.8);
+    fill(g, 0x263035, x + 5, y + 4 + (seed & 1), 5, 4, 0.9);
+    // Hazard stripe edges: yellow/ink ticks read as a breakable site gate.
+    const blink = Math.sin(elapsed * 3 + tx * 1.7 + ty) > 0.3 ? 1 : 0.7;
+    if (!left) {
+      for (let i = 0; i < 4; i += 1) {
+        fill(g, COLORS.siteYellow, x, y + 1 + i * 4, 2, 2, 0.85 * blink);
+        fill(g, palette.ink, x, y + 3 + i * 4, 2, 2, 0.9);
+      }
+    }
+    if (!right) {
+      for (let i = 0; i < 4; i += 1) {
+        const yy = y + 1 + i * 4;
+        const on = ((Math.floor(elapsed * 2.5) + i + seed) & 1) === 0;
+        fill(g, on ? COLORS.siteYellow : 0x7a6226, x + ts - 2, yy, 2, 2, 0.8);
+        fill(g, palette.ink, x + ts - 2, yy + 2, 2, 2, 0.9);
+      }
+    }
+    if (!up) {
+      fill(g, 0x7c8b8f, x, y, ts, 1, 0.95);
+      fill(g, COLORS.siteYellowHot, x + 2, y, 3, 1, 0.8);
+      fill(g, COLORS.siteYellowHot, x + ts - 5, y, 3, 1, 0.8);
+    }
+    if (!down) fill(g, 0x141b1f, x, y + ts - 1, ts, 1, 0.95);
   }
 
   // --- Combat effects (forwarded to CombatFx) -------------------------------
@@ -785,6 +894,11 @@ export class StageRenderer {
     if (pickup) {
       this.drawRobotWreck(g, pickup.x, pickup.y + PLAYER_HALF_H, elapsed);
       if (!s.hasHook) this.drawHookPart(g, pickup.x, pickup.y, elapsed);
+    }
+    if (this.level.lore) {
+      for (const trigger of this.level.lore) {
+        this.drawLoreProp(g, trigger, elapsed);
+      }
     }
     for (const tile of this.breakableTiles) {
       if (grid.tileAt(tile.tx, tile.ty) === TileKind.Breakable) {
@@ -1010,12 +1124,14 @@ export class StageRenderer {
     const fillW = ratio > 0 ? Math.max(1, Math.round(bw * ratio)) : 0;
 
     // Labels: update text/colors only when the displayed state changes.
-    const uiKey = `${Math.ceil(boss.hp)}/${boss.maxHp}|${boss.phase}|${boss.alive ? 1 : 0}`;
+    const uiKey = `${Math.ceil(boss.hp)}/${boss.maxHp}|${boss.phase}|${boss.kind}|${boss.alive ? 1 : 0}`;
     if (this.bossUiKey !== uiKey) {
       this.bossUiKey = uiKey;
       this.bossHpText.setText(`${Math.ceil(boss.hp)}/${boss.maxHp}`);
       this.bossHpText.setColor(css(phase2 ? COLORS.bossRedHot : palette.paperDim));
-      this.bossNameText.setColor(css(!boss.alive ? palette.paperMuted : phase2 ? COLORS.bossRedHot : palette.paper));
+      this.bossNameText
+        .setText(getBossDisplayName(boss.kind))
+        .setColor(css(!boss.alive ? palette.paperMuted : phase2 ? COLORS.bossRedHot : palette.paper));
     }
 
     // Dark backing + phase-colored frame with end caps.
@@ -1082,6 +1198,7 @@ export class StageRenderer {
     if (e.guarded && e.guardBrokenTimer > 0) return palette.cyan;
     if (e.type === 'crawler') return palette.amber;
     if (e.type === 'turret') return palette.paperDim;
+    if (e.type === 'drone') return palette.cyan;
     return palette.leaf;
   }
 
@@ -1210,17 +1327,23 @@ export class StageRenderer {
         g.lineStyle(1, palette.amber, 0.5);
         g.lineBetween(p.x, p.y, Math.round(p.x + p.vx * 0.12), Math.round(p.y + p.vy * 0.12));
       } else {
-        g.lineStyle(1, palette.leaf, 0.85);
+        g.lineStyle(1, p.kind === 'bolt' ? palette.cyan : palette.leaf, 0.85);
         g.strokeCircle(p.x, p.y, p.radius + 0.5);
         g.lineStyle(1, palette.amber, 0.45);
         g.lineBetween(p.x, p.y, Math.round(p.x + p.vx * 0.12), Math.round(p.y + p.vy * 0.12));
       }
     }
 
-    // Checkpoint trigger boxes.
+    // Checkpoint + lore trigger boxes.
     g.lineStyle(1, palette.cyan, 0.35);
     for (const cp of this.level.checkpoints) {
       g.strokeRect(cp.x - 6 + 0.5, cp.y - 12 + 0.5, 12, 24);
+    }
+    if (this.level.lore) {
+      for (const trigger of this.level.lore) {
+        g.lineStyle(1, trigger.kind === 'log' ? palette.cyan : palette.amber, 0.45);
+        g.strokeRect(trigger.x - 24 + 0.5, trigger.y - 24 + 0.5, 48, 48);
+      }
     }
 
     // --- Text readout -------------------------------------------------------
@@ -1324,6 +1447,9 @@ export class StageRenderer {
         case 'moth':
           this.drawMoth(g, e, ex, ey);
           break;
+        case 'drone':
+          this.drawDrone(g, e, ex, ey);
+          break;
         default: {
           const unreachable: never = e.type;
           void unreachable;
@@ -1395,9 +1521,21 @@ export class StageRenderer {
     const flatH = Math.max(2, Math.round(e.halfH * 2 * (1 - k * 0.72)));
     const y = Math.round(ey + e.halfH - flatH);
     const bodyColor =
-      e.type === 'crawler' ? palette.moss : e.type === 'turret' ? COLORS.turretMetal : palette.mossLight;
+      e.type === 'crawler'
+        ? palette.moss
+        : e.type === 'turret'
+          ? COLORS.turretMetal
+          : e.type === 'drone'
+            ? COLORS.bossIron
+            : palette.mossLight;
     const rimColor =
-      e.type === 'crawler' ? palette.mossLight : e.type === 'turret' ? COLORS.turretLight : palette.leaf;
+      e.type === 'crawler'
+        ? palette.mossLight
+        : e.type === 'turret'
+          ? COLORS.turretLight
+          : e.type === 'drone'
+            ? COLORS.droneRotor
+            : palette.leaf;
 
     fill(g, palette.ink, ex - e.halfW, y - 1, w, flatH + 2, alpha * 0.8);
     fill(g, bodyColor, ex - e.halfW + 1, y, w - 2, flatH, alpha);
@@ -1713,7 +1851,84 @@ export class StageRenderer {
     }
   }
 
-  // --- Boss (M3 "Moss Guardian") -----------------------------------------------
+  /** Hovering security drone: twin rotors, armored pod, cyan eye, amber emitter. */
+  private drawDrone(
+    g: Phaser.GameObjects.Graphics,
+    e: Readonly<EnemyEntity>,
+    ex: number,
+    ey: number,
+  ): void {
+    const t = this.clockSeconds;
+    const fx = e.facing;
+    const bob = Math.round(Math.sin(e.age * 6 + e.id) * 1.4);
+    const cy = ey + bob;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 26 + e.id);
+    const windup = e.state === 'windup';
+    const recover = e.state === 'recover';
+
+    // Hover glow + tiny under-thrusters.
+    fill(g, palette.cyan, ex - 8, cy - 4, 16, 8, 0.05 + (windup ? 0.08 : 0.03) * pulse);
+    fill(g, palette.cyan, ex - 3, cy + 5, 1, 1 + Math.round(pulse), 0.65);
+    fill(g, palette.cyan, ex + 2, cy + 5, 1, 1 + Math.round(1 - pulse), 0.65);
+
+    // Rotor bar and spinning rotor discs.
+    fill(g, palette.ink, ex - 12, cy - 8, 24, 2, 0.95);
+    fill(g, COLORS.droneRotor, ex - 10, cy - 8, 5, 1, 0.85);
+    fill(g, COLORS.droneRotor, ex + 5, cy - 8, 5, 1, 0.85);
+    for (const side of [-1, 1] as const) {
+      const rx = ex + side * 9;
+      const phase = Math.floor((t * 30 + e.id * 7 + (side === 1 ? 2 : 0)) % 4);
+      fill(g, palette.ink, rx - 3, cy - 10, 6, 2, 0.95);
+      fill(g, phase < 2 ? COLORS.droneRotor : palette.paperDim, rx - 3, cy - 10, 5 - phase, 1, 0.85);
+      fill(g, palette.cyan, rx - 1, cy - 9, 2, 1, 0.7);
+    }
+
+    // Armored central pod + side fins.
+    fill(g, palette.ink, ex - 6, cy - 6, 12, 10, 0.98);
+    fill(g, palette.ink, ex - 8, cy - 2, 2, 4, 0.95);
+    fill(g, palette.ink, ex + 6, cy - 2, 2, 4, 0.95);
+    fill(g, COLORS.turretMetal, ex - 5, cy - 5, 10, 8, 1);
+    fill(g, COLORS.turretLight, ex - 4, cy - 5, 7, 1, 0.85);
+    fill(g, COLORS.turretDark, ex - 5, cy + 2, 10, 2, 1);
+    fill(g, palette.rust, ex - 5, cy + 1, 3, 2, 0.85);
+
+    // Visor slit / eye toward the facing side.
+    fill(g, 0x0c2228, ex - 4, cy - 3, 8, 3, 1);
+    const eyeColor = windup ? (pulse > 0.45 ? 0xffffff : COLORS.enemyAccent) : palette.cyan;
+    fill(g, eyeColor, ex - 2 + fx, cy - 3, 4, 2, 1);
+    fill(g, 0xffffff, ex - 1 + fx, cy - 3, 1, 1, 0.9);
+
+    // Underslung bolt emitter.
+    fill(g, palette.ink, fwdX(ex, fx, 3, 5), cy + 1, 5, 3, 1);
+    fill(g, COLORS.turretMetal, fwdX(ex, fx, 4, 4), cy + 1, 4, 1, 0.95);
+    fill(g, COLORS.enemyAccent, fwdX(ex, fx, 7, 2), cy + 2, 2, 1, 0.65 + 0.35 * pulse);
+
+    // Antenna beacon.
+    fill(g, palette.ink, ex + 3, cy - 11, 1, 4, 0.9);
+    fill(g, windup ? 0xffffff : COLORS.enemyAccent, ex + 3, cy - 12, 1, 1, 0.55 + 0.45 * pulse);
+
+    if (windup) {
+      fill(g, palette.amber, ex - 6, cy - 5, 12, 9, 0.12 + 0.2 * pulse);
+      const mx = ex + fx * 8;
+      const r = 2 + Math.round(pulse * 2);
+      fill(g, COLORS.paleAmber, mx - 1, cy + 1, 2, 2, 0.95);
+      fill(g, palette.amber, mx - r, cy + 2, 2, 1, 0.9);
+      fill(g, palette.amber, mx + r - 1, cy + 2, 2, 1, 0.9);
+      fill(g, palette.amber, mx, cy + 2 - r, 1, 2, 0.9);
+      fill(g, palette.amber, mx, cy + 2 + r - 1, 1, 2, 0.9);
+    }
+    if (recover) {
+      const smoke = (t * 3.1) % 1;
+      fill(g, palette.paperDim, ex + fx * (5 + Math.round(smoke * 3)), cy + 1 - Math.round(smoke * 3), 1, 1, (1 - smoke) * 0.65);
+      fill(g, palette.paperMuted, ex + fx * (3 + Math.round(smoke * 2)), cy - 1 - Math.round(smoke * 4), 1, 1, (1 - smoke) * 0.45);
+    }
+    if (e.hurtFlash > 0) {
+      fill(g, 0xffffff, ex - 5, cy - 5, 10, 8, 0.85);
+      fill(g, 0xffffff, ex - 9, cy - 8, 18, 2, 0.55);
+    }
+  }
+
+  // --- Boss (chapter 1 "Moss Guardian" / chapter 2 "Steel Supervisor") ---------
 
   private drawBoss(g: Phaser.GameObjects.Graphics, boss: Readonly<BossEntity>): void {
     const ex = Math.round(boss.x);
@@ -1925,6 +2140,26 @@ export class StageRenderer {
     fill(g, palette.rust, fwdX(headX, fx, 9, 5), headY - 2, 5, 2);
     fill(g, palette.ink, fwdX(headX, fx, 10, 5), headY - 3, 5, 2);
     fill(g, COLORS.bossIronLight, fwdX(headX, fx, 11, 3), headY - 3, 3, 1);
+
+    // --- Chapter 2 variant trim: hard hat, hazard stripes and site beacons -------
+    if (boss.kind === 'steelSupervisor') {
+      fill(g, palette.ink, headX - 12, headY - 5, 24, 5);
+      fill(g, COLORS.siteYellow, headX - 10, headY - 6, 20, 4);
+      fill(g, COLORS.siteYellowHot, headX - 8, headY - 6, 13, 1, 0.9);
+      fill(g, COLORS.siteYellow, fwdX(headX, fx, 7, 6), headY - 4, 6, 2);
+      fill(g, palette.ink, fwdX(headX, fx, -8, 2), headY - 7, 2, 4);
+      for (let i = 0; i < 5; i += 1) {
+        fill(g, i % 2 === 0 ? COLORS.siteYellow : palette.ink, bx - 16 + i * 6, ey - 8 + uy, 3, 2, 0.95);
+      }
+      fill(g, COLORS.siteYellow, bx - 16, ey + 5 + uy, 32, 2, 0.9);
+      fill(g, palette.ink, bx - 10, ey + 5 + uy, 4, 2, 0.95);
+      fill(g, palette.ink, bx, ey + 5 + uy, 4, 2, 0.95);
+      fill(g, palette.ink, bx + 10, ey + 5 + uy, 4, 2, 0.95);
+      fill(g, COLORS.siteYellow, fwdX(bx, fx, -27, 4), ey - 15 + uy, 4, 2, 0.9);
+      fill(g, COLORS.siteYellow, fwdX(bx, fx, 20, 4), ey - 15 + uy, 4, 2, 0.9);
+      fill(g, COLORS.siteYellowHot, fwdX(bx, fx, 22, 2), ey - 15 + uy, 2, 1, 0.55 + 0.4 * pulse);
+      fill(g, COLORS.siteYellowHot, fwdX(bx, fx, -25, 2), ey - 15 + uy, 2, 1, 0.55 + 0.4 * pulse);
+    }
 
     // --- Moss overgrowth + hanging vines -----------------------------------------
     fill(g, palette.moss, fwdX(bx, fx, -28, 9), ey - 19 + uy, 9, 2);
@@ -2277,6 +2512,10 @@ export class StageRenderer {
         this.drawShockwave(g, p, t);
         continue;
       }
+      if (p.kind === 'bolt') {
+        this.drawBolt(g, p, t);
+        continue;
+      }
       const x = Math.round(p.x);
       const y = Math.round(p.y);
       const speed = Math.hypot(p.vx, p.vy);
@@ -2313,6 +2552,41 @@ export class StageRenderer {
       fill(g, COLORS.paleAmber, x - 1, y - 1, 2, 2);
       fill(g, 0xffffff, x - 1 + Math.round(ux), y - 1 + Math.round(uy), 1, 1, 0.9);
     }
+  }
+
+  /** Drone security bolt: fast cyan/white dart with a short amber tail. */
+  private drawBolt(
+    g: Phaser.GameObjects.Graphics,
+    p: Readonly<ProjectileSnapshot>,
+    t: number,
+  ): void {
+    const x = Math.round(p.x);
+    const y = Math.round(p.y);
+    const speed = Math.hypot(p.vx, p.vy);
+    const ux = speed > 1e-3 ? p.vx / speed : 1;
+    const uy = speed > 1e-3 ? p.vy / speed : 0;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 32 + p.id);
+    for (let i = 4; i >= 1; i -= 1) {
+      const d = i * 2.8;
+      const tx = Math.round(x - ux * d);
+      const ty = Math.round(y - uy * d);
+      const size = i <= 2 ? 2 : 1;
+      const half = size >> 1;
+      fill(
+        g,
+        i % 2 === 0 ? palette.cyan : palette.amberDim,
+        tx - half,
+        ty - half,
+        size,
+        size,
+        Math.max(0.08, 0.55 - i * 0.1),
+      );
+    }
+    fill(g, palette.cyan, x - 4, y - 4, 8, 8, 0.1 + 0.12 * pulse);
+    fill(g, palette.ink, x - 2, y - 2, 4, 4, 0.95);
+    fill(g, palette.cyan, x - 1, y - 1, 2, 2, 0.95);
+    fill(g, 0xffffff, x - 1 + Math.round(ux), y - 1 + Math.round(uy), 1, 1, 0.95);
+    fill(g, COLORS.paleCyan, x - 1 - Math.round(ux), y - 1 - Math.round(uy), 1, 1, 0.7);
   }
 
   /** Low jagged ground wave for the boss slam shockwave (amber -> rust, bright crest). */
@@ -2791,16 +3065,21 @@ export class StageRenderer {
     g.fillStyle(theme.background, 1);
     g.fillRect(0, 0, width, height);
 
-    // Large checkerboard gives a sense of speed without visual noise.
+    const backdropTheme = this.stageTheme === 'surface' || this.stageTheme === 'steel';
+    if (backdropTheme) drawThemeBackdrop(g, this.stageTheme, width, height);
+
+    // Large checkerboard gives a sense of speed without visual noise. On the
+    // illustrated surface/steel backdrops it is reduced to a faint overlay.
     const cell = 32;
+    const checkerAlpha = backdropTheme ? 0.12 : 1;
     for (let cx = 0; cx < width; cx += cell) {
       for (let cy = 0; cy < height; cy += cell) {
         const even = ((cx / cell) | 0) % 2 === ((cy / cell) | 0) % 2;
-        g.fillStyle(even ? theme.checkerA : theme.checkerB, 1);
+        g.fillStyle(even ? theme.checkerA : theme.checkerB, checkerAlpha);
         g.fillRect(cx + 1, cy + 1, cell - 1, cell - 1);
       }
     }
-    g.fillStyle(theme.gridLine, 1);
+    g.fillStyle(theme.gridLine, backdropTheme ? 0.5 : 1);
     for (let x = 0; x <= width; x += cell) g.fillRect(x, 0, 1, height);
     for (let y = 0; y <= height; y += cell) g.fillRect(0, y, width, 1);
 
@@ -2860,6 +3139,31 @@ export class StageRenderer {
     g.fillStyle(theme.tileShade, 1);
     g.fillRect(x + ts - 1, y + 1, 1, ts - 1);
     g.fillRect(x + 1, y + ts - 1, ts - 1, 1);
+
+    // M5 industrial dressing: bolts, panel seams and occasional rust streaks.
+    if (this.stageTheme === 'surface' || this.stageTheme === 'steel') {
+      const seed = (tx * 7 + ty * 13) & 3;
+      g.fillStyle(theme.tileRivet, 0.95);
+      g.fillRect(x + 4, y + ts - 5, 2, 2);
+      g.fillRect(x + ts - 6, y + ts - 5, 2, 2);
+      if (upSolid && leftSolid) {
+        g.fillStyle(theme.tileInsetHi, 0.45);
+        g.fillRect(x + 5, y + 8, ts - 11, 1);
+        g.fillRect(x + 8, y + 5, 1, ts - 13);
+      }
+      if (seed === 0) {
+        g.fillStyle(palette.rustDark, 0.6);
+        g.fillRect(x + 5, y + 8, 1, 4);
+        g.fillRect(x + 6, y + 12, 1, 2);
+      } else if (seed === 2) {
+        g.fillStyle(palette.rust, 0.45);
+        g.fillRect(x + ts - 6, y + 7, 1, 3);
+      }
+      if (this.stageTheme === 'surface' && upSolid && !leftSolid) {
+        g.fillStyle(theme.tileEdgeLight, 0.55);
+        g.fillRect(x + 1, y + 2, 1, 3);
+      }
+    }
   }
 
   /** Static unpowered anchor frame; the lit amber core is drawn dynamically once the hook is held. */
@@ -2891,6 +3195,30 @@ export class StageRenderer {
   private drawHazardTile(g: Phaser.GameObjects.Graphics, tx: number, ty: number, ts: number): void {
     const x = tx * ts;
     const y = ty * ts;
+    if (this.stageTheme === 'surface' || this.stageTheme === 'steel') {
+      // Exposed rebar / broken girder spikes in the construction theme.
+      const base = this.stageTheme === 'steel' ? 0x2a3042 : 0x3a3c38;
+      g.fillStyle(base, 1);
+      g.fillRect(x, y + 13, ts, 3);
+      g.fillStyle(palette.ink, 0.8);
+      g.fillRect(x, y + 15, ts, 1);
+      for (let i = 0; i < 4; i += 1) {
+        const sx = x + 1 + i * 4;
+        const top = y + 5 + (i % 2) * 2;
+        g.fillStyle(COLORS.hazardBody, 1);
+        g.fillRect(sx, top + 3, 2, y + 16 - (top + 3));
+        g.fillStyle(COLORS.hazardMid, 1);
+        g.fillRect(sx, top, 2, 4);
+        g.fillRect(sx + (i % 2 === 0 ? 2 : -1), top + 3, 2, 2);
+        g.fillStyle(COLORS.hazardBright, 1);
+        g.fillRect(sx + 1, top, 1, 2);
+        g.fillStyle(COLORS.hazardDark, 1);
+        g.fillRect(sx + 2, top + 5, 1, 4);
+      }
+      g.fillStyle(COLORS.siteYellow, 0.7);
+      g.fillRect(x, y + 13, ts, 1);
+      return;
+    }
     for (let i = 0; i < 4; i += 1) {
       const sx = x + i * 4;
       g.fillStyle(COLORS.hazardBody, 1);

@@ -1,6 +1,20 @@
-import type { BossSpawn } from '../level/types';
+import type { BossKind, BossSpawn } from '../level/types';
 import { clamp } from '../math';
 import type { EnemyHitbox, EnemyPlayerView } from './enemies';
+
+/** Display names by boss archetype (no proper nouns; functional labels only). */
+export const BOSS_DISPLAY_NAMES: Readonly<Record<BossKind, string>> = Object.freeze({
+  mossGuardian: '이끼 수호기계',
+  steelSupervisor: '철골 감독기계',
+});
+
+export function bossKindOf(spawn: Pick<BossSpawn, 'kind'>): BossKind {
+  return spawn.kind ?? 'mossGuardian';
+}
+
+export function getBossDisplayName(kind: BossKind): string {
+  return BOSS_DISPLAY_NAMES[kind];
+}
 
 /**
  * M3 boss ("Moss Guardian") deterministic AI.
@@ -57,6 +71,8 @@ export interface BossEntity {
   facing: 1 | -1;
   hp: number;
   maxHp: number;
+  /** Archetype (drives display name and palette). */
+  kind: BossKind;
   alive: boolean;
   phase: 1 | 2;
   state: BossState;
@@ -494,6 +510,7 @@ export function createBoss(spawn: BossSpawn): BossEntity {
     facing: -1,
     hp: spawn.maxHp,
     maxHp: spawn.maxHp,
+    kind: bossKindOf(spawn),
     alive: true,
     phase: 1,
     state: 'intro',
@@ -524,6 +541,7 @@ export function resetBoss(boss: BossEntity, spawn: BossSpawn): void {
   boss.facing = -1;
   boss.hp = spawn.maxHp;
   boss.maxHp = spawn.maxHp;
+  boss.kind = bossKindOf(spawn);
   boss.alive = true;
   boss.phase = 1;
   boss.state = 'intro';

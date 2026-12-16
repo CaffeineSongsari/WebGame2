@@ -11,13 +11,22 @@ import {
   recordStageClear,
   resolveStageId,
 } from '../gameplay/campaign/progress';
-import { formatStageCode, getStageDef, type StageDef, type StageId } from '../gameplay/campaign/stages';
+import {
+  formatStageCode,
+  getChapterDef,
+  getNextChapterId,
+  getStageDef,
+  type StageDef,
+  type StageId,
+} from '../gameplay/campaign/stages';
+import { getBossDisplayName } from '../gameplay/combat/boss';
 import type { SimEvent } from '../gameplay/combat/state';
 import { FIXED_DT } from '../gameplay/constants';
 import type { LevelData } from '../gameplay/level/types';
 import { clamp, normalize } from '../gameplay/math';
 import { makeFrameInput, Simulation } from '../gameplay/Simulation';
 import { StageRenderer } from '../render/StageRenderer';
+import { themeBackgroundCss } from '../render/themes';
 import { Menu, type MenuItemSpec } from '../ui/Menu';
 import { palette } from '../ui/palette';
 import { drawPanel } from '../ui/panel';
@@ -120,7 +129,12 @@ export class StageScene extends Phaser.Scene {
       maxHp: this.saveData.progress.maxHp,
       startCheckpointIndex: entry.checkpointIndex,
     });
-    this.view = new StageRenderer(this, this.level, formatStageCode(this.stageDef.id));
+    this.view = new StageRenderer(
+      this,
+      this.level,
+      formatStageCode(this.stageDef.id),
+      this.stageDef.theme,
+    );
 
     this.pendingPlayMs = 0;
     this.saveTimer = 0;
@@ -137,7 +151,7 @@ export class StageScene extends Phaser.Scene {
 
     const cam = this.cameras.main;
     cam.setBounds(0, 0, this.level.widthPx, this.level.heightPx);
-    cam.setBackgroundColor(this.level.boss ? '#120d0b' : '#0b1418');
+    cam.setBackgroundColor(themeBackgroundCss(this.stageDef.theme));
     const start = this.sim.getState();
     this.cameraX = clamp(start.x - GAME_WIDTH / 2, 0, Math.max(0, this.level.widthPx - GAME_WIDTH));
     this.cameraY = clamp(
@@ -427,13 +441,15 @@ export class StageScene extends Phaser.Scene {
             );
           }
           break;
-        case 'bossDefeated':
+        case 'bossDefeated': {
           this.view.spawnBossDefeated(event.x, event.y);
           this.audio.play('enemyDied');
-          this.view.showToast('수호기계 격파! 골이 열렸습니다');
+          const bossKind = this.sim.getBoss()?.kind ?? 'mossGuardian';
+          this.view.showToast(`${getBossDisplayName(bossKind)} 격파! 골이 열렸습니다`);
           if (this.settings.screenShake) this.cameras.main.shake(160, 0.008);
           this.cameras.main.flash(220, 220, 240, 210);
           break;
+        }
         case 'playerHurt':
           this.audio.play('playerHurt');
           this.cameras.main.flash(140, 190, 60, 48);
@@ -450,6 +466,10 @@ export class StageScene extends Phaser.Scene {
           this.audio.play('hookPickup');
           this.cameras.main.flash(140, 220, 235, 200);
           this.view.showToast('관리 로봇의 팔 부품을 얻었다');
+          break;
+        case 'lore':
+          this.audio.play('lore');
+          this.view.showLore(event.text, event.kind);
           break;
         case 'breakableBroken':
           this.view.spawnObstacleBreak(event.x, event.y);
@@ -500,11 +520,15 @@ export class StageScene extends Phaser.Scene {
 
     const justCompletedChapter = result.firstClear && result.chapterComplete;
     if (justCompletedChapter) {
+      const chapter = getChapterDef(this.stageDef.chapterId);
+      const nextChapter = getChapterDef(getNextChapterId(this.stageDef.chapterId));
       this.audio.play('stageClear');
       this.view.showGoal(time, {
-        title: '챕터 1 클리어!',
+        title: chapter?.clearTitle ?? '챕터 클리어!',
         timeLabel: '클리어 기록',
-        hint: 'Enter/A 스테이지 선택',
+        hint: nextChapter
+          ? `Enter/A 스테이지 선택 · 챕터 ${nextChapter.index + 1} 해금`
+          : 'Enter/A 스테이지 선택',
       });
       return;
     }

@@ -102,6 +102,7 @@ describe('boss creation and reset', () => {
       facing: -1,
       hp: 24,
       maxHp: 24,
+      kind: 'mossGuardian',
       alive: true,
       phase: 1,
       state: 'intro',

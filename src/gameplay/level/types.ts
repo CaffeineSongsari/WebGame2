@@ -1,6 +1,20 @@
 import type { TileGrid } from '../collision/TileGrid';
 
-export type EnemyType = 'crawler' | 'turret' | 'moth';
+export type EnemyType = 'crawler' | 'turret' | 'moth' | 'drone';
+
+/** Boss archetypes: chapter 1's overgrown guardian and chapter 2's steel supervisor. */
+export type BossKind = 'mossGuardian' | 'steelSupervisor';
+
+/** Environmental story trigger: a physical signpost or maintenance terminal. */
+export interface LoreTrigger {
+  id: string;
+  /** Trigger center / prop anchor (world px, usually player standing height). */
+  x: number;
+  y: number;
+  kind: 'sign' | 'log';
+  /** Short line shown once per run when the player walks past. */
+  text: string;
+}
 
 /**
  * Enemy placement data stored in a level. Coordinates are the enemy BODY CENTER
@@ -35,6 +49,8 @@ export interface BossSpawn {
   /** Center-x movement bounds (boss half-width already accounted for). */
   minX: number;
   maxX: number;
+  /** Boss archetype (display name / palette). Defaults to 'mossGuardian'. */
+  kind?: BossKind;
 }
 
 export interface LevelCheckpoint {
@@ -79,4 +95,6 @@ export interface LevelData {
   boss?: BossSpawn;
   /** Hook pickup for the hook-less opening; absence means the player starts with the hook. */
   hookPickup?: HookPickup;
+  /** Optional environmental story signs/terminals, triggered once per run. */
+  lore?: readonly LoreTrigger[];
 }

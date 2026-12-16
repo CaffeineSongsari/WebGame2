@@ -72,6 +72,17 @@ export const ENEMY_CONFIGS: Record<EnemyType, EnemyConfig> = {
     moveSpeed: 50,
     aggroRange: 125,
   },
+  drone: {
+    type: 'drone',
+    halfW: 7,
+    halfH: 6,
+    maxHp: 3,
+    grapple: 'light',
+    guarded: false,
+    contactDamage: 0,
+    moveSpeed: 36,
+    aggroRange: 190,
+  },
 };
 
 /** Max distance (px) for hooking a light enemy. */
@@ -126,7 +137,7 @@ export interface EnemyHitbox {
 }
 
 export interface EnemyProjectileSpawn {
-  kind: 'spore';
+  kind: 'spore' | 'bolt';
   x: number;
   y: number;
   vx: number;
@@ -229,6 +240,27 @@ const MOTH_HOVER_FREQ_Y = 2.3;
 const MOTH_HOVER_MIN_DIST = 1;
 const MOTH_FRICTION = 420;
 const MOTH_FACING_EPSILON = 1e-6;
+
+// Security drone (M5): hovering sentry that keeps its distance, fires aimed
+// bolts on a reload, and can be hooked (light grapple) to zip toward it.
+const DRONE_LEASH_RANGE = 290;
+const DRONE_PREFERRED_RANGE = 88;
+const DRONE_HOVER_OFFSET_Y = 38;
+const DRONE_SPEED = 36;
+const DRONE_ACCEL = 260;
+const DRONE_HOVER_AMPLITUDE_X = 10;
+const DRONE_HOVER_AMPLITUDE_Y = 6;
+const DRONE_HOVER_FREQ_X = 1.7;
+const DRONE_HOVER_FREQ_Y = 2.3;
+const DRONE_FIRE_RELOAD = 1.8;
+const DRONE_FIRE_WINDUP = 0.28;
+const DRONE_RECOVER_TIME = 0.18;
+const DRONE_BOLT_SPEED = 126;
+const DRONE_BOLT_RADIUS = 2;
+const DRONE_BOLT_DAMAGE = 1;
+const DRONE_BOLT_TTL = 2.6;
+const DRONE_LOS_EPSILON = 1e-6;
+const DRONE_MUZZLE_OFFSET_Y = 1;
 
 const GRAPPLE_LOS_INSET = 12;
 const GRAPPLE_MIN_DISTANCE = 1e-6;
@@ -531,6 +563,124 @@ function updateTurret(
   return emptyOutput();
 }
 
+/** Line of sight from the drone's muzzle to the player center. */
+function droneHasLineOfSight(
+  enemy: EnemyEntity,
+  player: EnemyPlayerView,
+  grid: TileGrid,
+): boolean {
+  const muzzleX = enemy.x;
+  const muzzleY = enemy.y + DRONE_MUZZLE_OFFSET_Y;
+  const toX = player.x - muzzleX;
+  const toY = player.y - muzzleY;
+  const dist = Math.hypot(toX, toY);
+  if (!Number.isFinite(dist)) return false;
+  if (dist < 1e-6) return true;
+  const hit = raycastSolid(grid, muzzleX, muzzleY, toX, toY, dist);
+  return hit === null || hit.distance >= dist - DRONE_LOS_EPSILON;
+}
+
+function updateDrone(
+  enemy: EnemyEntity,
+  player: EnemyPlayerView,
+  grid: TileGrid,
+  step: number,
+): EnemyAiOutput {
+  const cfg = ENEMY_CONFIGS.drone;
+  const dx = player.x - enemy.x;
+  const dy = player.y - enemy.y;
+  const dist = Math.hypot(dx, dy);
+  const distHome = Math.hypot(player.x - enemy.homeX, player.y - enemy.homeY);
+  const aggro =
+    player.alive && dist <= cfg.aggroRange && distHome <= DRONE_LEASH_RANGE;
+
+  let fired: EnemyProjectileSpawn | null = null;
+  let targetVx = 0;
+  let targetVy = 0;
+
+  if (aggro) {
+    if (dx > MOTH_FACING_EPSILON) enemy.facing = 1;
+    else if (dx < -MOTH_FACING_EPSILON) enemy.facing = -1;
+
+    // Hold a readable stand-off position around the player while bobbing.
+    const side = enemy.x >= player.x ? 1 : -1;
+    const targetX = clamp(
+      player.x + side * DRONE_PREFERRED_RANGE,
+      enemy.homeX - DRONE_LEASH_RANGE * 0.55,
+      enemy.homeX + DRONE_LEASH_RANGE * 0.55,
+    );
+    const targetY = clamp(
+      player.y - DRONE_HOVER_OFFSET_Y + Math.sin(enemy.age * 4.2) * 5,
+      enemy.homeY - 90,
+      enemy.homeY + 70,
+    );
+    const toX = targetX - enemy.x;
+    const toY = targetY - enemy.y;
+    const toDist = Math.hypot(toX, toY);
+    if (toDist > 6) {
+      targetVx = (toX / toDist) * DRONE_SPEED;
+      targetVy = (toY / toDist) * DRONE_SPEED;
+    }
+
+    if (enemy.state === 'recover' && enemy.stateTimer > 0) {
+      enemy.stateTimer = Math.max(0, enemy.stateTimer - step);
+      if (enemy.stateTimer <= 0) enemy.state = 'chase';
+    } else {
+      enemy.fireTimer = Math.max(0, enemy.fireTimer - step);
+      const canSee = droneHasLineOfSight(enemy, player, grid);
+      if (!canSee) {
+        enemy.fireTimer = Math.max(enemy.fireTimer, DRONE_FIRE_WINDUP + 0.05);
+        enemy.state = 'chase';
+        enemy.stateTimer = 0;
+      } else if (enemy.fireTimer <= 0) {
+        const aim = normalize(player.x - enemy.x, player.y - (enemy.y + DRONE_MUZZLE_OFFSET_Y));
+        const dirX = aim.x === 0 && aim.y === 0 ? enemy.facing : aim.x;
+        const dirY = aim.x === 0 && aim.y === 0 ? 0 : aim.y;
+        fired = {
+          kind: 'bolt',
+          x: enemy.x,
+          y: enemy.y + DRONE_MUZZLE_OFFSET_Y,
+          vx: dirX * DRONE_BOLT_SPEED,
+          vy: dirY * DRONE_BOLT_SPEED,
+          radius: DRONE_BOLT_RADIUS,
+          damage: DRONE_BOLT_DAMAGE,
+          ttl: DRONE_BOLT_TTL,
+        };
+        enemy.fireTimer = DRONE_FIRE_RELOAD;
+        enemy.state = 'recover';
+        enemy.stateTimer = DRONE_RECOVER_TIME;
+      } else if (enemy.fireTimer <= DRONE_FIRE_WINDUP) {
+        enemy.state = 'windup';
+        enemy.stateTimer = enemy.fireTimer;
+      } else {
+        enemy.state = 'chase';
+        enemy.stateTimer = 0;
+      }
+    }
+  } else {
+    enemy.state = 'idle';
+    enemy.stateTimer = 0;
+    enemy.fireTimer = Math.max(enemy.fireTimer, 0.45);
+    const hoverX = enemy.homeX + Math.cos(enemy.age * DRONE_HOVER_FREQ_X) * DRONE_HOVER_AMPLITUDE_X;
+    const hoverY = enemy.homeY + Math.sin(enemy.age * DRONE_HOVER_FREQ_Y) * DRONE_HOVER_AMPLITUDE_Y;
+    const toX = hoverX - enemy.x;
+    const toY = hoverY - enemy.y;
+    const toDist = Math.hypot(toX, toY);
+    if (toDist > 1) {
+      targetVx = (toX / toDist) * cfg.moveSpeed;
+      targetVy = (toY / toDist) * cfg.moveSpeed;
+    }
+  }
+
+  const accel = DRONE_ACCEL * step;
+  enemy.vx = approach(enemy.vx, targetVx, accel);
+  enemy.vy = approach(enemy.vy, targetVy, accel);
+  enemy.x += enemy.vx * step;
+  enemy.y += enemy.vy * step;
+  enemy.grounded = false;
+  return { meleeHitbox: null, projectiles: fired ? [fired] : [] };
+}
+
 function updateMoth(enemy: EnemyEntity, player: EnemyPlayerView, step: number): EnemyAiOutput {
   const dx = player.x - enemy.x;
   const dy = player.y - enemy.y;
@@ -617,6 +767,7 @@ export function updateEnemyAi(
 
   if (enemy.type === 'crawler') return updateCrawler(enemy, player, grid, step);
   if (enemy.type === 'turret') return updateTurret(enemy, player, grid, step);
+  if (enemy.type === 'drone') return updateDrone(enemy, player, grid, step);
   return updateMoth(enemy, player, step);
 }
 

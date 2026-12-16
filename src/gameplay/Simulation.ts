@@ -115,6 +115,9 @@ export const BREAKABLE_HITSTOP = 0.045;
 /** Half extents of the hook pickup trigger around the player center (px). */
 export const HOOK_PICKUP_HALF_W = 12;
 export const HOOK_PICKUP_HALF_H = 16;
+/** Half extents of a lore sign/terminal trigger around the player center (px). */
+export const LORE_TRIGGER_HALF_W = 24;
+export const LORE_TRIGGER_HALF_H = 24;
 
 /** One rendered frame worth of player intent, sampled from InputService. */
 export interface FrameInput {
@@ -227,6 +230,8 @@ export class Simulation {
   private prevY: number;
   private accumulator = 0;
   private lastSteps = 0;
+  /** Lore ids already shown during this run (cleared by a full reset, kept on respawn). */
+  private readonly triggeredLore = new Set<string>();
 
   private pendingJump = false;
   private pendingDash = false;
@@ -539,6 +544,7 @@ export class Simulation {
   private resetRunInternal(): void {
     const s = this.snap;
     this.grid.restoreBreakables();
+    this.triggeredLore.clear();
     const spawn = this.level.checkpoints[this.initialCheckpointIndex] ?? this.level.spawn;
     const startsWithHook = this.hookAvailableAtCheckpoint(this.initialCheckpointIndex);
     s.x = spawn.x;
@@ -682,6 +688,31 @@ export class Simulation {
         x: pickup.x,
         y: pickup.y,
         objective: pickup.objective ?? null,
+      });
+    }
+  }
+
+  /** Fire environmental sign/terminal lines the first time the player walks past. */
+  private updateLoreTriggers(): void {
+    const lore = this.level.lore;
+    if (!lore || lore.length === 0) return;
+    const s = this.snap;
+    for (const trigger of lore) {
+      if (this.triggeredLore.has(trigger.id)) continue;
+      if (
+        Math.abs(s.x - trigger.x) > LORE_TRIGGER_HALF_W ||
+        Math.abs(s.y - trigger.y) > LORE_TRIGGER_HALF_H
+      ) {
+        continue;
+      }
+      this.triggeredLore.add(trigger.id);
+      this.emit({
+        type: 'lore',
+        id: trigger.id,
+        kind: trigger.kind,
+        text: trigger.text,
+        x: trigger.x,
+        y: trigger.y,
       });
     }
   }
@@ -1488,8 +1519,11 @@ export class Simulation {
     }
     if (moved.hitTop) this.jumpCutAvailable = false;
 
-    // --- hook pickup + player attack hits --------------------------------------------
-    if (!dead) this.updateHookPickup();
+    // --- hook pickup, lore signs, player attack hits ---------------------------------
+    if (!dead) {
+      this.updateHookPickup();
+      this.updateLoreTriggers();
+    }
     this.resolvePlayerAttackHits();
 
     // --- enemies, boss, projectiles -------------------------------------------------

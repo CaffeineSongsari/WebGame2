@@ -57,6 +57,7 @@ const ENEMY_HALF_EXTENTS: Readonly<Record<EnemySpawn['type'], { halfW: number; h
   crawler: { halfW: 7, halfH: 7 },
   turret: { halfW: 8, halfH: 10 },
   moth: { halfW: 7, halfH: 6 },
+  drone: { halfW: 7, halfH: 6 },
 };
 
 function rangeInclusive(from: number, to: number): number[] {
@@ -414,9 +415,9 @@ describe('enemies', () => {
     expect(level.enemies).toHaveLength(8);
     expect(level.enemies).toEqual(EXPECTED_ENEMIES);
 
-    const typeCounts: Record<EnemySpawn['type'], number> = { crawler: 0, turret: 0, moth: 0 };
+    const typeCounts: Record<EnemySpawn['type'], number> = { crawler: 0, turret: 0, moth: 0, drone: 0 };
     for (const spawn of COMBAT_LEVEL_ENEMIES) typeCounts[spawn.type] += 1;
-    expect(typeCounts).toEqual({ crawler: 4, turret: 2, moth: 2 });
+    expect(typeCounts).toEqual({ crawler: 4, turret: 2, moth: 2, drone: 0 });
   });
 
   it('keeps every enemy body inside empty tiles', () => {
