@@ -14,6 +14,15 @@ export interface StageEntry {
   checkpointId: string | null;
 }
 
+/**
+ * Checkpoint ids saved before the CH.1-01 opening expansion pointed at the
+ * combat room's first two checkpoints. Rename them to the shifted combat ids
+ * so existing slots resume where they left off.
+ */
+const LEGACY_CHECKPOINT_ALIASES: Partial<Record<StageId, Readonly<Record<string, string>>>> = {
+  'ch1-01': { cp1: 'cp-combat-1', cp2: 'cp-combat-2' },
+};
+
 export interface StageClearResult {
   /** True the first time this stage is added to clearedStages. */
   firstClear: boolean;
@@ -63,10 +72,15 @@ export function enterStage(
   const progress = slotData.progress;
   const sameStage = progress.stageId === stageId;
   const savedCheckpointId = sameStage ? progress.checkpointId : null;
-  const checkpointId =
-    savedCheckpointId && level.checkpoints.some((cp) => cp.id === savedCheckpointId)
+  let checkpointId: string | null = null;
+  if (savedCheckpointId) {
+    const resolvedId = level.checkpoints.some((cp) => cp.id === savedCheckpointId)
       ? savedCheckpointId
-      : null;
+      : LEGACY_CHECKPOINT_ALIASES[stageId]?.[savedCheckpointId];
+    if (resolvedId && level.checkpoints.some((cp) => cp.id === resolvedId)) {
+      checkpointId = resolvedId;
+    }
+  }
   const checkpointIndex = resolveCheckpointIndex(level, checkpointId);
   progress.chapterId = 'ch1';
   progress.stageId = stageId;

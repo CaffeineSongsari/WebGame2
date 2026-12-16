@@ -7,6 +7,13 @@ export enum TileKind {
   Hazard = 3,
   /** Non-solid trigger that completes the M1 test course. */
   Goal = 4,
+  /** Solid obstacle destroyed by a player attack (mossy roots / corroded gate). */
+  Breakable = 5,
+}
+
+/** Solid tile kinds that block bodies, rays and hooks. */
+export function isSolidKind(kind: TileKind): boolean {
+  return kind === TileKind.Solid || kind === TileKind.Anchor || kind === TileKind.Breakable;
 }
 
 export interface AnchorPoint {
@@ -32,8 +39,10 @@ export interface RaycastHit {
 }
 
 /**
- * Immutable row-major tile grid. Out-of-bounds tiles read as Empty; the level
- * layout itself closes the playable area with solid tiles or hazards.
+ * Row-major tile grid. Out-of-bounds tiles read as Empty; the level layout
+ * itself closes the playable area with solid tiles or hazards. Breakable tiles
+ * are the only mutable cells: attacks destroy them and a full run reset
+ * restores them to their initial layout.
  */
 export class TileGrid {
   readonly cols: number;
@@ -44,6 +53,8 @@ export class TileGrid {
   readonly anchors: readonly AnchorPoint[];
 
   private readonly tiles: Uint8Array;
+  /** Indices of cells that were Breakable in the initial layout. */
+  private readonly initialBreakableIndices: number[] = [];
 
   constructor(cols: number, rows: number, tiles: readonly number[], tileSize = 16) {
     if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols <= 0 || rows <= 0) {
@@ -55,10 +66,12 @@ export class TileGrid {
     if (!Number.isFinite(tileSize) || tileSize <= 0) {
       throw new RangeError('TileGrid tileSize must be positive');
     }
-    for (const value of tiles) {
-      if (!Number.isInteger(value) || value < TileKind.Empty || value > TileKind.Goal) {
+    for (let i = 0; i < tiles.length; i += 1) {
+      const value = tiles[i]!;
+      if (!Number.isInteger(value) || value < TileKind.Empty || value > TileKind.Breakable) {
         throw new RangeError(`Unknown tile kind: ${String(value)}`);
       }
+      if (value === TileKind.Breakable) this.initialBreakableIndices.push(i);
     }
 
     this.cols = cols;
@@ -93,10 +106,9 @@ export class TileGrid {
     return this.tiles[ty * this.cols + tx] as TileKind;
   }
 
-  /** Solid tiles block movement; Anchor tiles are solid too. */
+  /** Solid tiles block movement; Anchor and Breakable tiles are solid too. */
   isSolid(tx: number, ty: number): boolean {
-    const kind = this.tileAt(tx, ty);
-    return kind === TileKind.Solid || kind === TileKind.Anchor;
+    return isSolidKind(this.tileAt(tx, ty));
   }
 
   isAnchor(tx: number, ty: number): boolean {
@@ -105,6 +117,26 @@ export class TileGrid {
 
   isHazard(tx: number, ty: number): boolean {
     return this.tileAt(tx, ty) === TileKind.Hazard;
+  }
+
+  isBreakable(tx: number, ty: number): boolean {
+    return this.tileAt(tx, ty) === TileKind.Breakable;
+  }
+
+  /** Destroy a Breakable tile, turning it into Empty. Returns true when it broke. */
+  breakTile(tx: number, ty: number): boolean {
+    if (!this.inBounds(tx, ty)) return false;
+    const index = ty * this.cols + tx;
+    if (this.tiles[index] !== TileKind.Breakable) return false;
+    this.tiles[index] = TileKind.Empty;
+    return true;
+  }
+
+  /** Restore every initially Breakable cell (full stage/run reset). */
+  restoreBreakables(): void {
+    for (const index of this.initialBreakableIndices) {
+      this.tiles[index] = TileKind.Breakable;
+    }
   }
 
   worldToTileX(worldX: number): number {
@@ -147,7 +179,7 @@ export function raycastSolid(
   let ty = Math.floor(originY / ts);
 
   const startKind = grid.tileAt(tx, ty);
-  if (startKind === TileKind.Solid || startKind === TileKind.Anchor) {
+  if (isSolidKind(startKind)) {
     let nx = 0;
     let ny = 0;
     if (Math.abs(dx) >= Math.abs(dy)) nx = dx > 0 ? -1 : 1;
@@ -194,7 +226,7 @@ export function raycastSolid(
     if (!grid.inBounds(tx, ty)) return null;
 
     const kind = grid.tileAt(tx, ty);
-    if (kind === TileKind.Solid || kind === TileKind.Anchor) {
+    if (isSolidKind(kind)) {
       const hitDistance = Math.max(0, distance);
       let hx = originX + dx * hitDistance;
       let hy = originY + dy * hitDistance;

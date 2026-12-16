@@ -26,10 +26,15 @@ describe('chapter 1 campaign registry', () => {
 
   it('creates the matching level data for each stage', () => {
     const levels = CHAPTER1_STAGES.map((s) => s.createLevel());
-    expect(levels[0]!.grid.cols).toBe(72);
+    expect(levels[0]!.grid.cols).toBe(168);
+    expect(levels[0]!.grid.rows).toBe(30);
+    expect(levels[0]!.checkpoints.length).toBe(6);
+    expect(levels[0]!.hookPickup).toBeDefined();
+    expect(levels[0]!.hookPickup?.x).toBe(840);
     expect(levels[0]!.enemies).toHaveLength(8);
     expect(levels[0]!.boss).toBeUndefined();
 
+    expect(levels[1]!.hookPickup).toBeUndefined();
     expect(levels[1]!.grid.cols).toBe(88);
     expect(levels[1]!.grid.rows).toBe(32);
     expect(levels[1]!.checkpoints.length).toBe(4);

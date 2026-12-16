@@ -144,6 +144,8 @@ const DEFAULT_STAGE_LABEL = 'STAGE';
 const SYSTEM_HINT = 'Esc/Start 일시정지 · R 리스폰 · F1 디버그';
 const BOTTOM_HINT =
   'A/D 이동 · Space 점프 · Shift 대시 · J/좌클릭/X 공격 · K/우클릭/RT 후크 · W/S 릴';
+/** Before the hook is found, the HUD only lists the actions the player can use. */
+const BOTTOM_HINT_NO_HOOK = 'A/D 이동 · Space 점프 · Shift 대시 · J/좌클릭/X 공격';
 
 const HEART_PATTERN: readonly string[] = ['.##.##.', '#######', '#######', '.#####.', '..###..', '...#...'];
 const HEART_W = 7;
@@ -161,6 +163,10 @@ export function formatRunTime(seconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(centis).padStart(2, '0')}`;
 }
 
+/**
+ * Static-edge styling helper: treats Breakable cells as open so a floor tile
+ * hidden under roots already carries its top-edge highlight once they shatter.
+ */
 function isSolidKind(kind: TileKind): boolean {
   return kind === TileKind.Solid || kind === TileKind.Anchor;
 }
@@ -228,6 +234,17 @@ export class StageRenderer {
   private readonly toastText: Phaser.GameObjects.Text;
   private toastTween: Phaser.Tweens.Tween | null = null;
 
+  // M4 hook-less opening UI: bottom hint swaps with hook availability and the
+  // short objective line appears under the top bar once the hook is collected.
+  private readonly bottomHintText: Phaser.GameObjects.Text;
+  private readonly objectiveText: Phaser.GameObjects.Text;
+  private readonly objectiveBg: Phaser.GameObjects.Rectangle;
+  private lastHasHook: boolean | null = null;
+  private lastObjective: string | null = null;
+  private hookLitAt = -1;
+  /** Initially breakable cells, scanned once so dynamic drawing can skip broken ones. */
+  private readonly breakableTiles: { tx: number; ty: number }[] = [];
+
   private readonly goalOverlay: Phaser.GameObjects.Container;
   private readonly goalTitleText: Phaser.GameObjects.Text;
   private readonly goalTimeText: Phaser.GameObjects.Text;
@@ -260,6 +277,13 @@ export class StageRenderer {
     this.lastNow = scene.time.now;
     this.theme = level.boss ? BOSS_THEME : DEFAULT_THEME;
 
+    const grid = level.grid;
+    for (let ty = 0; ty < grid.rows; ty += 1) {
+      for (let tx = 0; tx < grid.cols; tx += 1) {
+        if (grid.tileAt(tx, ty) === TileKind.Breakable) this.breakableTiles.push({ tx, ty });
+      }
+    }
+
     this.buildStaticLayer();
 
     this.dynamic = scene.add.graphics().setDepth(20);
@@ -287,7 +311,7 @@ export class StageRenderer {
       .setOrigin(1, 0)
       .setScrollFactor(0)
       .setDepth(100);
-    scene.add
+    this.bottomHintText = scene.add
       .text(8, GAME_HEIGHT - 13, BOTTOM_HINT, pixelTextStyle(11, palette.paperDim))
       .setScrollFactor(0)
       .setDepth(100);
@@ -299,6 +323,19 @@ export class StageRenderer {
 
     this.momentumText = scene.add
       .text(0, 0, '', pixelTextStyle(11, palette.cyan))
+      .setScrollFactor(0)
+      .setDepth(96)
+      .setVisible(false);
+
+    // --- Objective line (left, under the top bar; shown after hook pickup) --
+    this.objectiveBg = scene.add
+      .rectangle(8, 20, 100, 17, palette.ink, 0.84)
+      .setOrigin(0, 0)
+      .setScrollFactor(0)
+      .setDepth(94)
+      .setVisible(false);
+    this.objectiveText = scene.add
+      .text(12, 22, '', pixelTextStyle(11, palette.amber))
       .setScrollFactor(0)
       .setDepth(96)
       .setVisible(false);
@@ -423,6 +460,201 @@ export class StageRenderer {
     this.debugText.setY(this.noticeText.visible ? 42 : 24);
   }
 
+  /** Show/hide the short "목표 · …" HUD line driven by the simulation snapshot. */
+  private syncObjective(s: Readonly<PlayerSnapshot>): void {
+    const text = s.hasHook && !s.finished ? s.objective : null;
+    if (text === this.lastObjective) return;
+    this.lastObjective = text;
+    if (!text) {
+      this.objectiveText.setVisible(false);
+      this.objectiveBg.setVisible(false);
+      return;
+    }
+    this.objectiveText.setText(`목표 · ${text}`).setVisible(true);
+    const width = Math.ceil(this.objectiveText.width) + 8;
+    this.objectiveBg.setSize(width, 17).setVisible(true);
+  }
+
+  // --- Opening set dressing: anchors, robot wreck, hook part, roots ---------
+
+  /** Lit overlay drawn over the static dark anchor frame once the hook is held. */
+  private drawAnchorActive(
+    g: Phaser.GameObjects.Graphics,
+    tx: number,
+    ty: number,
+    ts: number,
+    pulse: number,
+    activationFlash: number,
+  ): void {
+    const x = tx * ts;
+    const y = ty * ts;
+    fill(g, 0x2c2418, x + 1, y + 1, ts - 2, ts - 2, 1);
+    fill(g, COLORS.anchorFrame, x + 1, y + 1, ts - 2, 1, 1);
+    fill(g, COLORS.anchorFrame, x + 1, y + ts - 2, ts - 2, 1, 1);
+    fill(g, COLORS.anchorFrame, x + 1, y + 1, 1, ts - 2, 1);
+    fill(g, COLORS.anchorFrame, x + ts - 2, y + 1, 1, ts - 2, 1);
+    fill(g, 0x4a3a1e, x + 3, y + 3, ts - 6, ts - 6, 1);
+
+    // Amber diamond core (same silhouette as the static M1 anchor).
+    fill(g, COLORS.anchorCore, x + 7, y + 3, 2, 2, 1);
+    fill(g, COLORS.anchorCore, x + 5, y + 5, 6, 2, 1);
+    fill(g, COLORS.anchorCore, x + 3, y + 7, 10, 2, 1);
+    fill(g, COLORS.anchorCore, x + 5, y + 9, 6, 2, 1);
+    fill(g, COLORS.anchorCore, x + 7, y + 11, 2, 2, 1);
+
+    // Breathing pulse.
+    fill(g, COLORS.anchorHot, x + 6, y + 6, 4, 4, 0.16 + 0.26 * pulse);
+    fill(g, COLORS.anchorHot, x + 7, y + 7, 2, 2, 0.7 + 0.3 * pulse);
+
+    // One-shot activation wave when the hook part is picked up.
+    if (activationFlash > 0.01) {
+      const grow = Math.round((1 - activationFlash) * 10);
+      const ex = x - 2 - grow;
+      const ey = y - 2 - grow;
+      const ew = ts + 4 + grow * 2;
+      const a = activationFlash * 0.8;
+      fill(g, COLORS.anchorHot, ex, ey, ew, 1, a);
+      fill(g, COLORS.anchorHot, ex, ey + ew - 1, ew, 1, a);
+      fill(g, COLORS.anchorHot, ex, ey, 1, ew, a);
+      fill(g, COLORS.anchorHot, ex + ew - 1, ey, 1, ew, a);
+      fill(g, 0xffffff, x + 5, y + 5, 6, 6, activationFlash * 0.5);
+    }
+  }
+
+  /** Wrecked underground maintenance robot lying left of the hook pickup. */
+  private drawRobotWreck(
+    g: Phaser.GameObjects.Graphics,
+    pickupX: number,
+    floorY: number,
+    elapsed: number,
+  ): void {
+    const x = Math.round(pickupX) - 29;
+    const y = Math.round(floorY);
+    // Contact shadow.
+    fill(g, palette.ink, x + 1, y - 2, 31, 3, 0.45);
+    // Torso on its side, one shoulder socket torn open.
+    fill(g, palette.ink, x, y - 11, 19, 10, 1);
+    fill(g, COLORS.bossIron, x + 1, y - 10, 17, 8, 1);
+    fill(g, COLORS.bossIronLight, x + 1, y - 10, 17, 1, 0.85);
+    fill(g, COLORS.bossIronDark, x + 1, y - 4, 17, 2, 1);
+    // Exposed chest vent + rust.
+    fill(g, palette.ink, x + 4, y - 7, 7, 2, 0.85);
+    fill(g, palette.rust, x + 12, y - 8, 4, 2, 0.85);
+    fill(g, palette.rustDark, x + 1, y - 3, 9, 1, 0.9);
+    // Missing arm socket with two dangling wires.
+    fill(g, palette.ink, x + 17, y - 9, 5, 7, 1);
+    fill(g, 0x142024, x + 18, y - 8, 3, 4, 1);
+    fill(g, palette.rust, x + 19, y - 4, 4, 1, 0.9);
+    fill(g, palette.rust, x + 22, y - 3, 2, 2, 0.8);
+    // Moss creeping over the hull.
+    fill(g, palette.mossDark, x + 2, y - 10, 8, 2, 0.95);
+    fill(g, palette.moss, x + 3, y - 10, 5, 1, 0.9);
+    // Detached head resting to the right, visor barely flickering.
+    fill(g, palette.ink, x + 21, y - 8, 11, 8, 1);
+    fill(g, COLORS.bossIron, x + 22, y - 7, 9, 6, 1);
+    fill(g, COLORS.bossIronLight, x + 22, y - 7, 9, 1, 0.8);
+    fill(g, 0x0c2a2e, x + 24, y - 5, 6, 2, 1);
+    const flicker = Math.sin(elapsed * 2.6) > -0.55 ? 0.55 : 0.18;
+    fill(g, COLORS.visor, x + 26, y - 5, 2, 1, flicker);
+    fill(g, palette.mossDark, x + 28, y - 3, 4, 3, 0.9);
+    // Small sprout growing from a seam.
+    fill(g, palette.leaf, x + 24, y - 10, 1, 2, 0.95);
+    fill(g, palette.mossLight, x + 25, y - 11, 1, 1, 0.9);
+  }
+
+  /** Fallen hook part waiting on the floor; bobs and glows until collected. */
+  private drawHookPart(
+    g: Phaser.GameObjects.Graphics,
+    pickupX: number,
+    pickupY: number,
+    elapsed: number,
+  ): void {
+    const cx = Math.round(pickupX);
+    const bob = Math.round(Math.sin(elapsed * 3.2) * 2);
+    const cy = Math.round(pickupY) - 4 + bob;
+    const pulse = 0.5 + 0.5 * Math.sin(elapsed * 5.2);
+    // Floor glow below the device.
+    fill(g, palette.cyan, cx - 9, Math.round(pickupY) + 9, 18, 1, 0.18 + 0.22 * pulse);
+    fill(g, COLORS.anchorHot, cx - 4, Math.round(pickupY) + 9, 8, 1, 0.35 + 0.35 * pulse);
+    // Hovering halo.
+    fill(g, palette.cyan, cx - 8, cy - 7, 16, 1, 0.2 + 0.3 * pulse);
+    fill(g, palette.cyan, cx - 8, cy + 6, 16, 1, 0.2 + 0.3 * pulse);
+    // Device body: amber casing + cyan core, with a hook prong on the right.
+    fill(g, palette.ink, cx - 6, cy - 4, 12, 8, 1);
+    fill(g, COLORS.anchorCore, cx - 4, cy - 3, 8, 6, 1);
+    fill(g, COLORS.anchorHot, cx - 3, cy - 3, 5, 1, 0.9);
+    fill(g, palette.cyan, cx - 1, cy - 1, 3, 2, 0.9 + 0.1 * pulse);
+    fill(g, 0xffffff, cx, cy - 1, 1, 1, 0.9);
+    // Prong / hook shape.
+    fill(g, palette.ink, cx + 4, cy - 2, 7, 3, 1);
+    fill(g, COLORS.anchorCore, cx + 5, cy - 1, 5, 1, 1);
+    fill(g, palette.ink, cx + 8, cy + 1, 3, 6, 1);
+    fill(g, COLORS.anchorCore, cx + 8, cy + 1, 1, 4, 1);
+    fill(g, palette.ink, cx + 6, cy + 4, 4, 2, 1);
+    fill(g, COLORS.anchorCore, cx + 6, cy + 4, 2, 1, 1);
+    // Twinkling dust motes.
+    const tw = (elapsed * 1.7) % 1;
+    fill(g, 0xffffff, cx - 10, cy - 8 - Math.round(tw * 4), 1, 1, (1 - tw) * 0.8);
+    fill(g, COLORS.anchorHot, cx + 7, cy - 9 + Math.round(tw * 3), 1, 1, (1 - tw) * 0.65);
+  }
+
+  /** Intact mossy roots / corroded gate covering a Breakable cell. */
+  private drawBreakableTile(
+    g: Phaser.GameObjects.Graphics,
+    tx: number,
+    ty: number,
+    ts: number,
+    elapsed: number,
+  ): void {
+    const grid = this.level.grid;
+    const x = tx * ts;
+    const y = ty * ts;
+    const up = grid.tileAt(tx, ty - 1) === TileKind.Breakable;
+    const down = grid.tileAt(tx, ty + 1) === TileKind.Breakable;
+    const left = grid.tileAt(tx - 1, ty) === TileKind.Breakable;
+    const right = grid.tileAt(tx + 1, ty) === TileKind.Breakable;
+    const seed = (tx * 7 + ty * 13) & 3;
+
+    // Corroded plate body under the roots.
+    fill(g, 0x18221d, x, y, ts, ts, 1);
+    fill(g, 0x263229, x + 1, y + 1, ts - 2, ts - 2, 1);
+    fill(g, 0x304035, x + 3, y + 3, ts - 6, ts - 6, 0.85);
+    // Old warning stripe remnants on the plate.
+    fill(g, palette.rustDark, x + 4 + seed, y + 11, 5, 2, 0.75);
+    fill(g, palette.rust, x + 10 - seed, y + 11, 2, 2, 0.7);
+
+    // Thick vines weaving across the cell.
+    fill(g, palette.mossDark, x + 3, y + 1, 2, ts - 2, 0.95);
+    fill(g, palette.moss, x + 4, y + 2, 1, ts - 5, 0.95);
+    fill(g, palette.mossDark, x + ts - 6, y + 1, 2, ts - 2, 0.95);
+    fill(g, palette.moss, x + ts - 6, y + 4, 1, ts - 6, 0.9);
+    fill(g, palette.mossDark, x + 6, y + 5 + seed, ts - 12, 3, 0.9);
+    fill(g, palette.moss, x + 7, y + 5 + seed, ts - 14, 1, 0.95);
+    fill(g, palette.mossDark, x + 5, y + ts - 6, ts - 11, 2, 0.9);
+    fill(g, palette.moss, x + 6, y + ts - 6, ts - 14, 1, 0.85);
+
+    // Cracks read as "hit me".
+    fill(g, palette.ink, x + 7, y + 2, 2, 1, 0.6);
+    fill(g, palette.ink, x + 8, y + 3, 1, 3, 0.55);
+    fill(g, palette.ink, x + 11, y + 9, 1, 3, 0.55);
+    fill(g, palette.ink, x + 9, y + 11, 2, 1, 0.55);
+
+    // Leaf highlights with a tiny sway.
+    const sway = Math.sin(elapsed * 2.4 + tx * 1.3 + ty) > 0.2 ? 1 : 0;
+    fill(g, palette.mossLight, x + 5 + sway, y + 4, 2, 1, 0.9);
+    fill(g, palette.leaf, x + 9 - sway, y + 8, 1, 2, 0.85);
+    fill(g, palette.mossLight, x + 2, y + 10, 1, 2, 0.8);
+
+    // Framing: lit top/left outer edges, dark bottom/right outer edges.
+    if (!up) {
+      fill(g, 0x5d7c62, x, y, ts, 1, 0.95);
+      fill(g, 0x3f5945, x, y + 1, ts, 1, 0.9);
+    }
+    if (!down) fill(g, 0x0e1511, x, y + ts - 1, ts, 1, 0.95);
+    if (!left) fill(g, 0x415d49, x, y, 1, ts, 0.95);
+    if (!right) fill(g, 0x0e1511, x + ts - 1, y, 1, ts, 0.95);
+  }
+
   // --- Combat effects (forwarded to CombatFx) -------------------------------
 
   /** Damage popup, sparks and status text for a player hit event. */
@@ -443,6 +675,11 @@ export class StageRenderer {
   /** Large explosion sparks + flash when the boss is defeated. */
   spawnBossDefeated(x: number, y: number): void {
     this.fx.spawnBossDefeated(x, y);
+  }
+
+  /** Moss/rust debris burst when a breakable root or gate shatters. */
+  spawnObstacleBreak(x: number, y: number): void {
+    this.fx.spawnObstacleBreak(x, y);
   }
 
   // --- World rendering -------------------------------------------------------
@@ -474,17 +711,31 @@ export class StageRenderer {
     const px = Math.round(position.x);
     const py = Math.round(position.y);
 
-    // Anchor cores pulse; the targeted anchor gets a marked ring.
-    for (const anchor of grid.anchors) {
-      g.fillStyle(COLORS.anchorHot, 0.28 + 0.42 * anchorPulse);
-      g.fillRect(anchor.x - 1, anchor.y - 1, 2, 2);
-      const targeted = s.target?.kind === 'anchor' && s.target.tx === anchor.tx && s.target.ty === anchor.ty;
-      if (targeted) {
-        g.fillStyle(palette.cyan, 0.75);
-        g.fillRect(anchor.x - 10, anchor.y, 3, 1);
-        g.fillRect(anchor.x + 7, anchor.y, 3, 1);
-        g.fillRect(anchor.x, anchor.y - 10, 1, 3);
-        g.fillRect(anchor.x, anchor.y + 7, 1, 3);
+    // Hook availability: swap the bottom hint line, flash anchors on pickup.
+    const prevHasHook = this.lastHasHook;
+    if (prevHasHook !== s.hasHook) {
+      this.lastHasHook = s.hasHook;
+      this.bottomHintText.setText(s.hasHook ? BOTTOM_HINT : BOTTOM_HINT_NO_HOOK);
+      if (s.hasHook && prevHasHook === false) this.hookLitAt = this.clockSeconds;
+      if (!s.hasHook) this.hookLitAt = -1;
+    }
+    this.syncObjective(s);
+
+    // Lit anchor cores pulse; the targeted anchor gets a marked ring. Before
+    // the hook is collected the static dark anchor frames simply stay off.
+    if (s.hasHook) {
+      const litAge = this.hookLitAt >= 0 ? this.clockSeconds - this.hookLitAt : Infinity;
+      const activationFlash = litAge >= 0 && litAge < 0.9 ? 1 - litAge / 0.9 : 0;
+      for (const anchor of grid.anchors) {
+        this.drawAnchorActive(g, anchor.tx, anchor.ty, grid.tileSize, anchorPulse, activationFlash);
+        const targeted = s.target?.kind === 'anchor' && s.target.tx === anchor.tx && s.target.ty === anchor.ty;
+        if (targeted) {
+          g.fillStyle(palette.cyan, 0.75);
+          g.fillRect(anchor.x - 10, anchor.y, 3, 1);
+          g.fillRect(anchor.x + 7, anchor.y, 3, 1);
+          g.fillRect(anchor.x, anchor.y - 10, 1, 3);
+          g.fillRect(anchor.x, anchor.y + 7, 1, 3);
+        }
       }
     }
 
@@ -525,6 +776,19 @@ export class StageRenderer {
         g.fillStyle(palette.cyan, 0.25 + 0.35 * anchorPulse);
         g.fillRect(cp.x - 5, groundTop - 20, 10, 1);
         g.fillRect(cp.x - 5, groundTop - 13, 10, 1);
+      }
+    }
+
+    // Hook-less opening set dressing: wrecked maintenance robot with the
+    // fallen hook part, plus intact mossy root barriers (until attacked).
+    const pickup = this.level.hookPickup;
+    if (pickup) {
+      this.drawRobotWreck(g, pickup.x, pickup.y + PLAYER_HALF_H, elapsed);
+      if (!s.hasHook) this.drawHookPart(g, pickup.x, pickup.y, elapsed);
+    }
+    for (const tile of this.breakableTiles) {
+      if (grid.tileAt(tile.tx, tile.ty) === TileKind.Breakable) {
+        this.drawBreakableTile(g, tile.tx, tile.ty, grid.tileSize, elapsed);
       }
     }
 
@@ -981,7 +1245,7 @@ export class StageRenderer {
       `state ${s.state}  gnd ${s.grounded ? 'Y' : 'N'}  face ${s.facing > 0 ? 'R' : 'L'}`,
       `pos ${s.x.toFixed(1)}, ${s.y.toFixed(1)}`,
       `vel ${s.vx.toFixed(1)}, ${s.vy.toFixed(1)}  spd ${Math.hypot(s.vx, s.vy).toFixed(0)}`,
-      `coyote ${s.coyote.toFixed(2)} buf ${s.jumpBuffer.toFixed(2)} airDash ${s.airDashAvailable ? 'Y' : 'N'}`,
+      `coyote ${s.coyote.toFixed(2)} buf ${s.jumpBuffer.toFixed(2)} airDash ${s.airDashAvailable ? 'Y' : 'N'}  hook ${s.hasHook ? 'Y' : 'N'}`,
       `dash cd ${s.dashCooldown.toFixed(2)} left ${s.dashTimeLeft.toFixed(2)}`,
       `rope ${ropeText}`,
       `target ${targetText}`,
@@ -2598,28 +2862,29 @@ export class StageRenderer {
     g.fillRect(x + 1, y + ts - 1, ts - 1, 1);
   }
 
+  /** Static unpowered anchor frame; the lit amber core is drawn dynamically once the hook is held. */
   private drawAnchorTile(g: Phaser.GameObjects.Graphics, tx: number, ty: number, ts: number): void {
     const x = tx * ts;
     const y = ty * ts;
 
-    g.fillStyle(0x2c2418, 1);
+    g.fillStyle(0x151f23, 1);
     g.fillRect(x, y, ts, ts);
-    g.fillStyle(COLORS.anchorFrame, 1);
+    g.fillStyle(0x2e3f45, 1);
     g.fillRect(x, y, ts, 1);
     g.fillRect(x, y + ts - 1, ts, 1);
     g.fillRect(x, y, 1, ts);
     g.fillRect(x + ts - 1, y, 1, ts);
-    g.fillStyle(0x4a3a1e, 1);
-    g.fillRect(x + 3, y + 3, ts - 6, ts - 6);
+    g.fillStyle(0x1d2b31, 1);
+    g.fillRect(x + 2, y + 2, ts - 4, ts - 4);
 
-    // Amber diamond core.
-    g.fillStyle(COLORS.anchorCore, 1);
+    // Dormant diamond core: dark slate, no amber, clearly "off".
+    g.fillStyle(0x31464d, 1);
     g.fillRect(x + 7, y + 3, 2, 2);
     g.fillRect(x + 5, y + 5, 6, 2);
     g.fillRect(x + 3, y + 7, 10, 2);
     g.fillRect(x + 5, y + 9, 6, 2);
     g.fillRect(x + 7, y + 11, 2, 2);
-    g.fillStyle(COLORS.anchorHot, 1);
+    g.fillStyle(0x415b63, 1);
     g.fillRect(x + 7, y + 7, 2, 2);
   }
 

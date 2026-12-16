@@ -43,6 +43,25 @@ export interface LevelCheckpoint {
   x: number;
   /** Player-center y while standing (px) = groundTopY - PLAYER_HALF_H. */
   y: number;
+  /**
+   * For levels with a hookPickup: true when entering/resuming from this
+   * checkpoint starts with the hook already collected. Defaults to
+   * `index > 0` (spawn starts hook-less; later checkpoints are after pickup).
+   */
+  hookCollected?: boolean;
+}
+
+/**
+ * Fallen maintenance-robot hook part waiting on the ground. A level that
+ * defines this starts the player WITHOUT the hook: anchors stay dark and
+ * grapple input is ignored until the player walks over the part.
+ */
+export interface HookPickup {
+  /** Player-center trigger position (px); renderer draws the device here. */
+  x: number;
+  y: number;
+  /** Short HUD objective line shown once the hook is collected (optional). */
+  objective?: string;
 }
 
 export interface LevelData {
@@ -58,4 +77,6 @@ export interface LevelData {
   enemies?: readonly EnemySpawn[];
   /** Boss encounter (M3 boss stage). When present, the Goal stays inactive until the boss is defeated. */
   boss?: BossSpawn;
+  /** Hook pickup for the hook-less opening; absence means the player starts with the hook. */
+  hookPickup?: HookPickup;
 }

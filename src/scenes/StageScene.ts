@@ -446,6 +446,16 @@ export class StageScene extends Phaser.Scene {
         case 'projectileBurst':
           this.view.spawnProjectileBurst(event.x, event.y, event.hitPlayer);
           break;
+        case 'hookPickup':
+          this.audio.play('hookPickup');
+          this.cameras.main.flash(140, 220, 235, 200);
+          this.view.showToast('관리 로봇의 팔 부품을 얻었다');
+          break;
+        case 'breakableBroken':
+          this.view.spawnObstacleBreak(event.x, event.y);
+          this.audio.play('obstacleBreak');
+          if (this.settings.screenShake) this.cameras.main.shake(70, 0.004);
+          break;
         case 'respawn':
           this.snapCameraNextFrame = true;
           this.cameras.main.flash(140, 6, 10, 12);

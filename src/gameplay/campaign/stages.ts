@@ -1,5 +1,5 @@
 import { createBossLevel } from '../level/bossLevel';
-import { createCombatLevel } from '../level/combatLevel';
+import { createCh101Level } from '../level/ch101Level';
 import { createSwingLevel } from '../level/swingLevel';
 import type { LevelData } from '../level/types';
 
@@ -24,7 +24,8 @@ export interface StageDef {
 export const CHAPTER1_LABEL = '챕터 1 — 이끼에 잠식된 폐허';
 
 /**
- * Chapter 1 stage order. Stage 1 is the M2 combat room, stage 2 is the swing
+ * Chapter 1 stage order. Stage 1 is the expanded ruins corridor (hook-less
+ * opening + hook tutorial + legacy combat room), stage 2 is the sewer swing
  * course, stage 3 is the Moss Guardian boss arena.
  */
 export const CHAPTER1_STAGES: readonly StageDef[] = Object.freeze([
@@ -34,10 +35,10 @@ export const CHAPTER1_STAGES: readonly StageDef[] = Object.freeze([
     chapterId: 'ch1',
     chapterLabel: CHAPTER1_LABEL,
     name: 'CH.1-01 이끼 깃든 회랑',
-    subtitle: '전투 입문 — 크롤러 · 포탑 · 나방',
+    subtitle: '지하 폐허 — 관리 로봇의 흔적',
     kind: 'combat',
     theme: 'ruins',
-    createLevel: createCombatLevel,
+    createLevel: createCh101Level,
   },
   {
     id: 'ch1-02',

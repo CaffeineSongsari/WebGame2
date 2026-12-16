@@ -18,6 +18,8 @@ export type SfxName =
   | 'hookAttach'
   | 'hookRelease'
   | 'hookEnemy'
+  | 'hookPickup'
+  | 'obstacleBreak'
   | 'hit'
   | 'hitMomentum'
   | 'hitBlocked'
@@ -168,6 +170,22 @@ const SFX_PATCHES: Record<SfxName, SfxPatch> = {
       blip('triangle', 1046.5, 0.08, 0.06, 0.02),
     ],
     noise: noise('bandpass', 1800, 2600, 0.06, 0.07, 1.0),
+  },
+  hookPickup: {
+    tones: [
+      blip('triangle', 523.25, 0.09, 0.12, 0),
+      blip('triangle', 783.99, 0.09, 0.12, 0.07),
+      sweep('square', 1046.5, 1567.98, 0.18, 0.07, 0.14),
+      blip('sine', 1567.98, 0.22, 0.07, 0.24),
+    ],
+    noise: noise('highpass', 2600, 3600, 0.14, 0.06, 0.8, 0.1),
+  },
+  obstacleBreak: {
+    tones: [
+      sweep('square', 190, 64, 0.13, 0.12),
+      sweep('triangle', 118, 46, 0.17, 0.11, 0.02),
+    ],
+    noise: noise('lowpass', 1700, 260, 0.2, 0.2, 0.8),
   },
   hit: {
     tones: [

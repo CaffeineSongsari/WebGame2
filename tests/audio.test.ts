@@ -207,6 +207,8 @@ const EXPECTED_NAMES: readonly SfxName[] = [
   'hookAttach',
   'hookRelease',
   'hookEnemy',
+  'hookPickup',
+  'obstacleBreak',
   'hit',
   'hitMomentum',
   'hitBlocked',

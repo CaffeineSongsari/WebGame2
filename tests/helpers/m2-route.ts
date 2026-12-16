@@ -83,6 +83,17 @@ export interface M2Bot {
   next(view: M2BotView): FrameInput;
 }
 
+/**
+ * Optional placement overrides so the same combat route can run inside a
+ * larger stage that embeds the M2 combat room shifted to the right.
+ */
+export interface M2BotOptions {
+  /** Added to every route world-x threshold / checkpoint x (px). Default 0. */
+  xOffset?: number;
+  /** Added to the checkpoint-index thresholds (cp1/cp2). Default 0. */
+  checkpointOffset?: number;
+}
+
 /** Trigger thresholds and route coordinates (world pixels / seconds). */
 export const M2_ROUTE = {
   /** Light-enemy hook range threshold used by this route (px; hook max is 180). */
@@ -165,9 +176,13 @@ function meleeCombo(s: Readonly<PlayerSnapshot>, enemy: EnemyEntity): FrameInput
   return makeFrameInput({ moveX: -side, attackPressed: true });
 }
 
-export function createM2Bot(): M2Bot {
+export function createM2Bot(options: M2BotOptions = {}): M2Bot {
   let phase: M2BotPhase = 'crawler1-zip';
   let dashed = false;
+  const xOffset = options.xOffset ?? 0;
+  const checkpointOffset = options.checkpointOffset ?? 0;
+  const atX = (x: number): number => x + xOffset;
+  const atCheckpoint = (index: number): number => index + checkpointOffset;
 
   const setPhase = (next: M2BotPhase): void => {
     phase = next;
@@ -241,7 +256,7 @@ export function createM2Bot(): M2Bot {
 
         // ------------------------------------------------ brick step & turret 1
         case 'to-step': {
-          if (s.x >= M2_ROUTE.stepJumpX) {
+          if (s.x >= atX(M2_ROUTE.stepJumpX)) {
             setPhase('jump-step');
             return makeFrameInput({ moveX: 1, jumpPressed: true, jumpHeld: true });
           }
@@ -307,7 +322,7 @@ export function createM2Bot(): M2Bot {
             return makeFrameInput({ moveX: 1 });
           }
           const dist = enemyPointDistance(s, crawler);
-          if (s.x >= M2_ROUTE.crawler2TakeoffX && dist <= M2_ROUTE.crawlerZipRange) {
+          if (s.x >= atX(M2_ROUTE.crawler2TakeoffX) && dist <= M2_ROUTE.crawlerZipRange) {
             return zipStep(s, crawler, 'crawler2-slash');
           }
           return makeFrameInput({ moveX: 1 });
@@ -320,7 +335,7 @@ export function createM2Bot(): M2Bot {
 
         // ------------------------------------------------ checkpoint 1 & gap moth 1
         case 'to-cp1': {
-          if (s.checkpointIndex >= 1) {
+          if (s.checkpointIndex >= atCheckpoint(1)) {
             setPhase('to-moth1');
             return makeFrameInput({ moveX: 1 });
           }
@@ -335,7 +350,7 @@ export function createM2Bot(): M2Bot {
           }
           if (
             s.grounded &&
-            s.x >= M2_ROUTE.moth1TakeoffX &&
+            s.x >= atX(M2_ROUTE.moth1TakeoffX) &&
             dist <= M2_ROUTE.crawlerZipRange
           ) {
             const aim = aimAt(s, moth);
@@ -404,12 +419,12 @@ export function createM2Bot(): M2Bot {
 
         // ------------------------------------------------ checkpoint 2
         case 'to-cp2': {
-          if (s.checkpointIndex >= 2) {
+          if (s.checkpointIndex >= atCheckpoint(2)) {
             setPhase('to-crawler4');
             return makeFrameInput({ moveX: 1 });
           }
           // The moth-1 launch lands past cp2, so walk back to it.
-          return makeFrameInput({ moveX: s.x > M2_ROUTE.cp2X ? -1 : 1 });
+          return makeFrameInput({ moveX: s.x > atX(M2_ROUTE.cp2X) ? -1 : 1 });
         }
 
         // ------------------------------------------------ crawler 4 & goal

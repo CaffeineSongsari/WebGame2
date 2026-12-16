@@ -205,6 +205,47 @@ export class CombatFx {
     }
   }
 
+  /** Shattering roots/corroded gate: moss chunks, rust flecks and dust. */
+  spawnObstacleBreak(x: number, y: number): void {
+    const ox = Math.round(x);
+    const oy = Math.round(y);
+    const chunkColors = [palette.moss, palette.mossLight, palette.mossDark, palette.rust, palette.rustDark];
+    for (let i = 0; i < 18; i += 1) {
+      const dir = i % 2 === 0 ? -1 : 1;
+      const speed = 28 + Math.random() * 95;
+      const life = 0.24 + Math.random() * 0.32;
+      this.pushSpark({
+        x: ox + (Math.random() - 0.5) * 22,
+        y: oy + (Math.random() - 0.5) * 22,
+        vx: dir * speed + (Math.random() - 0.5) * 30,
+        vy: -(20 + Math.random() * 90),
+        life,
+        maxLife: life,
+        color: chunkColors[i % chunkColors.length]!,
+        size: i % 4 === 0 ? 3 : i % 3 === 0 ? 2 : 1,
+        gravity: 260,
+        drag: 1.2,
+        streak: i % 5 === 0,
+      });
+    }
+    for (let i = 0; i < 7; i += 1) {
+      const life = 0.28 + Math.random() * 0.24;
+      this.pushSpark({
+        x: ox + (Math.random() - 0.5) * 28,
+        y: oy + (Math.random() - 0.5) * 18,
+        vx: (Math.random() - 0.5) * 24,
+        vy: -6 - Math.random() * 18,
+        life,
+        maxLife: life,
+        color: i % 2 === 0 ? palette.paperDim : palette.paperMuted,
+        size: 2 + (i % 2),
+        gravity: -16,
+        drag: 1.8,
+        streak: false,
+      });
+    }
+  }
+
   /** Boss wall-charge crash or slam landing: sparks, dust puffs and debris pixels. */
   spawnBossImpact(kind: 'chargeWall' | 'slamLand', x: number, y: number): void {
     const ox = Math.round(x);

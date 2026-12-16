@@ -120,4 +120,13 @@ export type SimEvent =
   | { type: 'bossDefeated'; x: number; y: number }
   | { type: 'playerHurt'; damage: number; hp: number; source: 'melee' | 'contact' | 'projectile' }
   | { type: 'playerDied' }
-  | { type: 'projectileBurst'; x: number; y: number; hitPlayer: boolean };
+  | { type: 'projectileBurst'; x: number; y: number; hitPlayer: boolean }
+  | { type: 'hookPickup'; x: number; y: number; objective: string | null }
+  | {
+      type: 'breakableBroken';
+      /** Tile coordinates destroyed by this hit, in scan order. */
+      tiles: readonly { tx: number; ty: number }[];
+      /** Average tile-center position for effects (world px). */
+      x: number;
+      y: number;
+    };

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SaveService } from '../src/core/save/SaveService';
+import { createCh101Level } from '../src/gameplay/level/ch101Level';
 import { createCombatLevel } from '../src/gameplay/level/combatLevel';
 import {
   enterStage,
@@ -81,6 +82,40 @@ describe('campaign progress helpers', () => {
     slot.progress.checkpointId = 'cp_boss';
     const resumed = enterStage(slot, 'ch1-03', boss);
     expect(resumed).toEqual({ stageId: 'ch1-03', checkpointIndex: 1, checkpointId: 'cp_boss' });
+  });
+
+  it('maps legacy ch1-01 combat checkpoint ids onto the expanded stage checkpoints', () => {
+    const expanded = createCh101Level();
+    const slot = newSlot();
+    slot.progress.clearedStages.push('ch1-01');
+    slot.progress.stageId = 'ch1-01';
+
+    // Old "cp1" (old first combat checkpoint) is now "cp-combat-1" (index 4).
+    slot.progress.checkpointId = 'cp1';
+    const fromCp1 = enterStage(slot, 'ch1-01', expanded);
+    expect(fromCp1).toEqual({ stageId: 'ch1-01', checkpointIndex: 4, checkpointId: 'cp-combat-1' });
+    expect(slot.progress.checkpointId).toBe('cp-combat-1');
+    expect(expanded.checkpoints[fromCp1.checkpointIndex]!.hookCollected).toBe(true);
+
+    // Old "cp2" -> "cp-combat-2" (index 5).
+    slot.progress.checkpointId = 'cp2';
+    const fromCp2 = enterStage(slot, 'ch1-01', expanded);
+    expect(fromCp2).toEqual({ stageId: 'ch1-01', checkpointIndex: 5, checkpointId: 'cp-combat-2' });
+    expect(slot.progress.checkpointId).toBe('cp-combat-2');
+
+    // New ids pass through unchanged and truly unknown ids still reset to start.
+    slot.progress.checkpointId = 'cp-hook';
+    expect(enterStage(slot, 'ch1-01', expanded)).toEqual({
+      stageId: 'ch1-01',
+      checkpointIndex: 1,
+      checkpointId: 'cp-hook',
+    });
+    slot.progress.checkpointId = 'bogus';
+    expect(enterStage(slot, 'ch1-01', expanded)).toEqual({
+      stageId: 'ch1-01',
+      checkpointIndex: 0,
+      checkpointId: null,
+    });
   });
 
   it('recordCheckpoint writes chapter, stage and checkpoint into progress', () => {

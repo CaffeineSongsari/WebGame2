@@ -110,6 +110,11 @@ export const BLOCKED_HITSTOP = 0.02;
 export const RESPAWN_IFRAME_TIME = 1.0;
 /** Guard-broken stagger duration applied to the boss by finishers / Momentum Slashes. */
 export const BOSS_GUARD_BREAK_TIME = 1.8;
+/** Tiny hitstop when a player attack shatters a breakable obstacle tile. */
+export const BREAKABLE_HITSTOP = 0.045;
+/** Half extents of the hook pickup trigger around the player center (px). */
+export const HOOK_PICKUP_HALF_W = 12;
+export const HOOK_PICKUP_HALF_H = 16;
 
 /** One rendered frame worth of player intent, sampled from InputService. */
 export interface FrameInput {
@@ -158,6 +163,10 @@ export interface PlayerSnapshot {
   rope: RopeSnapshot;
   /** Current aim preview target (null while attached, stunned or when nothing is aimable). */
   target: AimTarget | null;
+  /** True once the hook part is held. Always true on levels without a hookPickup. */
+  hasHook: boolean;
+  /** Short objective line shown in the HUD after the hook pickup (null when none). */
+  objective: string | null;
   coyote: number;
   jumpBuffer: number;
   dashCooldown: number;
@@ -291,6 +300,8 @@ export class Simulation {
         enemyId: null,
       },
       target: null,
+      hasHook: !level.hookPickup,
+      objective: null,
       coyote: 0,
       jumpBuffer: 0,
       dashCooldown: 0,
@@ -518,9 +529,18 @@ export class Simulation {
     rope.anchorY = 0;
   }
 
+  /** Whether a run starting at `checkpointIndex` already holds the hook. */
+  private hookAvailableAtCheckpoint(checkpointIndex: number): boolean {
+    if (!this.level.hookPickup) return true;
+    const checkpoint = this.level.checkpoints[checkpointIndex];
+    return checkpoint?.hookCollected ?? checkpointIndex > 0;
+  }
+
   private resetRunInternal(): void {
     const s = this.snap;
+    this.grid.restoreBreakables();
     const spawn = this.level.checkpoints[this.initialCheckpointIndex] ?? this.level.spawn;
+    const startsWithHook = this.hookAvailableAtCheckpoint(this.initialCheckpointIndex);
     s.x = spawn.x;
     s.y = spawn.y;
     s.vx = 0;
@@ -529,6 +549,8 @@ export class Simulation {
     s.grounded = true;
     s.rope.attached = false;
     s.target = null;
+    s.hasHook = startsWithHook;
+    s.objective = startsWithHook ? (this.level.hookPickup?.objective ?? null) : null;
     s.coyote = COYOTE_TIME;
     s.jumpBuffer = 0;
     s.dashCooldown = 0;
@@ -644,6 +666,26 @@ export class Simulation {
     if (emitEvent) this.emit({ type: 'release' });
   }
 
+  /** Collect the fallen hook part when the player walks over it. */
+  private updateHookPickup(): void {
+    const s = this.snap;
+    const pickup = this.level.hookPickup;
+    if (!pickup || s.hasHook) return;
+    if (
+      Math.abs(s.x - pickup.x) <= HOOK_PICKUP_HALF_W &&
+      Math.abs(s.y - pickup.y) <= HOOK_PICKUP_HALF_H
+    ) {
+      s.hasHook = true;
+      s.objective = pickup.objective ?? null;
+      this.emit({
+        type: 'hookPickup',
+        x: pickup.x,
+        y: pickup.y,
+        objective: pickup.objective ?? null,
+      });
+    }
+  }
+
   private overlapsTile(kind: TileKind): boolean {
     const s = this.snap;
     const ts = this.grid.tileSize;
@@ -665,7 +707,7 @@ export class Simulation {
 
   private updateAimTarget(): void {
     const s = this.snap;
-    if (s.rope.attached || s.deadTimer > 0 || s.hurtTimer > 0) {
+    if (!s.hasHook || s.rope.attached || s.deadTimer > 0 || s.hurtTimer > 0) {
       s.target = null;
       return;
     }
@@ -887,6 +929,39 @@ export class Simulation {
         this.resolveBossHit(boss, def);
       }
     }
+    this.resolveAttackBreakables(hitbox);
+  }
+
+  /** Any active attack hitbox shatters overlapping Breakable tiles. */
+  private resolveAttackBreakables(hitbox: Hitbox): void {
+    const ts = this.grid.tileSize;
+    const minTx = Math.floor((hitbox.x - hitbox.halfW) / ts);
+    const maxTx = Math.floor((hitbox.x + hitbox.halfW) / ts);
+    const minTy = Math.floor((hitbox.y - hitbox.halfH) / ts);
+    const maxTy = Math.floor((hitbox.y + hitbox.halfH) / ts);
+    const tiles: { tx: number; ty: number }[] = [];
+    let sumX = 0;
+    let sumY = 0;
+    for (let ty = minTy; ty <= maxTy; ty += 1) {
+      for (let tx = minTx; tx <= maxTx; tx += 1) {
+        if (!this.grid.inBounds(tx, ty) || this.grid.tileAt(tx, ty) !== TileKind.Breakable) continue;
+        const cx = tx * ts + ts / 2;
+        const cy = ty * ts + ts / 2;
+        if (!hitboxesOverlap(hitbox, { x: cx, y: cy, halfW: ts / 2, halfH: ts / 2 })) continue;
+        if (!this.grid.breakTile(tx, ty)) continue;
+        tiles.push({ tx, ty });
+        sumX += cx;
+        sumY += cy;
+      }
+    }
+    if (tiles.length === 0) return;
+    this.hitstopTimer = Math.max(this.hitstopTimer, BREAKABLE_HITSTOP);
+    this.emit({
+      type: 'breakableBroken',
+      tiles,
+      x: sumX / tiles.length,
+      y: sumY / tiles.length,
+    });
   }
 
   private resolveBossHit(boss: BossEntity, def: AttackDefinition): void {
@@ -1217,7 +1292,7 @@ export class Simulation {
     }
 
     // --- grapple attach / release / reel --------------------------------------
-    if (grapplePressed && !stunned && !s.rope.attached && s.target) {
+    if (s.hasHook && grapplePressed && !stunned && !s.rope.attached && s.target) {
       const target = s.target;
       this.attachRope(target);
       if (this.dashActive) {
@@ -1413,7 +1488,8 @@ export class Simulation {
     }
     if (moved.hitTop) this.jumpCutAvailable = false;
 
-    // --- player attack hits --------------------------------------------------------
+    // --- hook pickup + player attack hits --------------------------------------------
+    if (!dead) this.updateHookPickup();
     this.resolvePlayerAttackHits();
 
     // --- enemies, boss, projectiles -------------------------------------------------

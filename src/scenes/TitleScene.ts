@@ -57,7 +57,7 @@ export class TitleScene extends Phaser.Scene {
     if (this.canContinue) this.menu.focus('continue');
     this.add.text(35, 200, '↑↓ 선택 · Enter/A 확인 · Esc/B 뒤로', pixelTextStyle(11, palette.paperMuted));
 
-    this.add.text(14, 250, 'M3 VERTICAL SLICE · 챕터 1 이끼에 잠식된 폐허', pixelTextStyle(11, palette.paperMuted));
+    this.add.text(14, 250, 'M4 STORY OPENING · 이끼에 잠식된 폐허', pixelTextStyle(11, palette.paperMuted));
     this.add
       .text(GAME_WIDTH - 12, 250, `v${GAME_VERSION}`, pixelTextStyle(11, palette.paperMuted))
       .setOrigin(1, 0);
